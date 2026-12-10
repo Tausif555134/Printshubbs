@@ -554,7 +554,7 @@
         </a>
 
         <!-- Atelier Admin Panel (Single unified admin portal) -->
-        <a class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-black text-white hover:bg-neutral-800 transition-all shadow-sm cursor-pointer group" href="javascript:void(0)" onclick="window.appRouter.navigate('admin')" title="Access Atelier Admin Panel">
+        <a class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-black text-white hover:bg-neutral-800 transition-all shadow-sm cursor-pointer group" href="javascript:void(0)" onclick="window.location.href='admin-orders.html'" title="Access Atelier Admin Panel">
           <svg class="w-4 h-4 text-emerald-400 group-hover:rotate-12 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path>
           </svg>
@@ -594,7 +594,7 @@
           <span>Cart</span>
         </a>
       <button type="button" class="ph-quote" onclick="window.appRouter.openModal('help-modal')">▤ Get a Quote</button></nav>
-    </div><nav class="ph-nav" aria-label="Product categories"><button type="button" onclick="window.appRouter.navigate('home','')">Home</button><button type="button" onclick="window.appRouter.navigate('catalog','all')">All Products</button><button type="button" onclick="window.appRouter.navigate('catalog','visiting-cards')">Visiting Cards</button><button type="button" onclick="window.appRouter.navigate('pdp','flex-printing')">Flex Printing</button><button type="button" onclick="window.appRouter.navigate('pdp','pamphlets-posters')">Offset Printing</button><button type="button" onclick="window.appRouter.navigate('pdp','id-cards-badges')">ID Cards</button><button type="button" onclick="window.appRouter.navigate('catalog','clothing-apparel')">T-Shirt Printing</button><button onclick="window.appRouter.openModal('help-modal')">3D LED Board</button><button type="button" onclick="window.appRouter.navigate('pdp','stickers-labels')">Stickers & Labels</button><button type="button" onclick="window.appRouter.navigate('pdp','pamphlets-posters')">Brochures</button><button type="button" onclick="window.appRouter.navigate('pdp','id-cards-badges')">School Printing</button><button type="button" onclick="window.appRouter.navigate('catalog','all')">More ⌄</button></nav>
+    </div><nav class="ph-nav" aria-label="Product categories"><a href="track-order.html" style="font-weight:700;color:#007ac9">Track Order</a><button type="button" onclick="window.appRouter.navigate('home','')">Home</button><button type="button" onclick="window.appRouter.navigate('catalog','all')">All Products</button><button type="button" onclick="window.appRouter.navigate('catalog','visiting-cards')">Visiting Cards</button><button type="button" onclick="window.appRouter.navigate('pdp','flex-printing')">Flex Printing</button><button type="button" onclick="window.appRouter.navigate('pdp','pamphlets-posters')">Offset Printing</button><button type="button" onclick="window.appRouter.navigate('pdp','id-cards-badges')">ID Cards</button><button type="button" onclick="window.appRouter.navigate('catalog','clothing-apparel')">T-Shirt Printing</button><button onclick="window.appRouter.openModal('help-modal')">3D LED Board</button><button type="button" onclick="window.appRouter.navigate('pdp','stickers-labels')">Stickers & Labels</button><button type="button" onclick="window.appRouter.navigate('pdp','pamphlets-posters')">Brochures</button><button type="button" onclick="window.appRouter.navigate('pdp','id-cards-badges')">School Printing</button><button type="button" onclick="window.appRouter.navigate('catalog','all')">More ⌄</button></nav>
   </header>
   <!-- END: MainHeader -->
 
@@ -1676,7 +1676,7 @@
       <div class="pt-6 flex flex-col md:flex-row items-center justify-between gap-4 text-[11px] text-white/70">
         <div>
           <a class="underline hover:text-black cursor-pointer" href="javascript:void(0)" onclick="window.appRouter.navigate('home')">Home</a>
-          · <a class="underline hover:text-black cursor-pointer font-bold text-black" href="javascript:void(0)" onclick="window.appRouter.navigate('admin')">Admin Console</a>
+          · <a class="underline hover:text-black cursor-pointer font-bold text-black" href="javascript:void(0)" onclick="window.location.href='admin-orders.html'">Admin Console</a>
           <p class="mt-1">© 2026 Printhubbs. All rights reserved.<br />Unless stated otherwise, prices are exclusive of delivery and product options.</p>
         </div>
         <!-- Payment & Socials -->
@@ -1764,5 +1764,6 @@
       reader.readAsDataURL(file);
     };
   </script>
+<script src="js/production-checkout.js"></script>
 </body>
 </html>

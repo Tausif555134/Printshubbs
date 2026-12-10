@@ -1,0 +1,1 @@
+Run npm start with Node, HTTPS, persistent DATA_DIR and PRINTSHUB_ADMIN_KEY (24+ random characters). Admin: /admin-orders.html. Tracking: /track-order.html. Manual quote/order requests only; no online payments. Customer accounts, artwork binaries, production database and end-to-end QA remain outstanding. Do not use static-only hosting for API features.

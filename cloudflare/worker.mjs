@@ -16,7 +16,7 @@ async function events(db,id){const result=await db.prepare('SELECT status, creat
 async function digest(value){const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value));return [...new Uint8Array(bytes)].map(v=>v.toString(16).padStart(2,'0')).join('');}
 async function limit(request,env,route){
  const ip=request.headers.get('CF-Connecting-IP')||'unknown',hash=await digest(ip),window=600000,bucket=Math.floor(Date.now()/window);
- const max=route==='orders'?5:route==='track'?30:route==='upload'?12:route==='admin_denied'?10:120;
+ const max=route==='orders'?5:route==='track'?30:route==='upload'?12:route==='admin_denied'?10:route==='account'?8:120;
  const key=route+':'+hash;
  const result=await env.DB.prepare('INSERT INTO shop_request_limits(key,bucket,n) VALUES(?,?,1) ON CONFLICT(key,bucket) DO UPDATE SET n=n+1 RETURNING n').bind(key,bucket).first();
  return Number(result?.n||0)<=max;
@@ -38,6 +38,15 @@ async function validMagic(file){
  return false;
 }
 
+
+const hex=bytes=>[...new Uint8Array(bytes)].map(v=>v.toString(16).padStart(2,'0')).join('');
+async function hashPassword(password,salt){const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(password),'PBKDF2',false,['deriveBits']);return hex(await crypto.subtle.deriveBits({name:'PBKDF2',salt:new TextEncoder().encode(salt),iterations:160000,hash:'SHA-256'},key,256));}
+function sameString(a,b){const x=new TextEncoder().encode(a),y=new TextEncoder().encode(b);if(x.length!==y.length)return false;let mismatch=0;for(let i=0;i<x.length;i++)mismatch|=x[i]^y[i];return mismatch===0;}
+function bearer(request){const header=request.headers.get('Authorization')||'';return header.startsWith('Bearer ')?header.slice(7):'';}
+async function customerSession(request,env){const token=bearer(request);if(!/^[a-f0-9]{64}$/.test(token))return null;return env.DB.prepare("SELECT c.id,c.email,c.name,c.phone FROM shop_customer_sessions AS s JOIN shop_customers AS c ON c.id=s.customer_id WHERE s.token_hash=? AND s.expires_at>?").bind(await digest(token),new Date().toISOString()).first();}
+async function createSession(env,id){const token=hex(crypto.getRandomValues(new Uint8Array(32))),now=new Date(),expiry=new Date(now.getTime()+12*60*60*1000).toISOString();await env.DB.prepare("INSERT INTO shop_customer_sessions(token_hash,customer_id,expires_at,created_at) VALUES(?,?,?,?)").bind(await digest(token),id,expiry,now.toISOString()).run();return {token,expiresAt:expiry};}
+function safeUser(user){return {id:user.id,email:user.email,name:user.name,phone:user.phone};}
+
 async function fetchHandler(request,env){
 const origin=request.headers.get('Origin');
 const allowedOrigins=new Set(['https://www.printhubbs.in','https://printhubbs.in','https://printshubbs.vercel.app','http://localhost:3000','http://127.0.0.1:3000']);
@@ -48,6 +57,41 @@ const fail=(message,status=400)=>response({error:message},status);
 if(!allowed)return fail('Origin not permitted',403);
 if(request.method==='OPTIONS')return new Response(null,{status:204,headers:cors});if(!env.DB||!env.ARTWORK)return fail('Storage not configured',503);const url=new URL(request.url),p=url.pathname;try{
 if(p==='/api/health'&&request.method==='GET')return response({ok:true,storage:'Cloudflare D1 and R2'});
+
+if(p==='/api/account/register'&&request.method==='POST'){
+ if(!await limit(request,env,'account'))return fail('Too many account requests',429);
+ const b=await readJson(request,3000),email=String(b.email||'').trim().toLowerCase(),name=String(b.name||'').trim().slice(0,100),num=phone(b.phone),password=String(b.password||'');
+ if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>200||name.length<2||num.length!==10||password.length<12||password.length>128)return fail('Enter valid name, email, phone, and password of at least 12 characters');
+ if(!await validateTurnstile(b.turnstileToken,request,env))return fail('Bot verification failed',403);
+ const existing=await env.DB.prepare('SELECT id FROM shop_customers WHERE email=?').bind(email).first();if(existing)return fail('Unable to register this email',409);
+ const id=crypto.randomUUID(),salt=hex(crypto.getRandomValues(new Uint8Array(16))),hash=await hashPassword(password,salt);
+ try{await env.DB.prepare('INSERT INTO shop_customers(id,email,phone,name,password_salt,password_hash,created_at) VALUES(?,?,?,?,?,?,?)').bind(id,email,num,name,salt,hash,new Date().toISOString()).run();}catch{return fail('Unable to register this email',409);}
+ const session=await createSession(env,id);return response({user:{id,email,phone:num,name},...session,emailVerified:false},201);
+}
+if(p==='/api/account/login'&&request.method==='POST'){
+ if(!await limit(request,env,'account'))return fail('Too many account requests',429);
+ const b=await readJson(request,3000),email=String(b.email||'').trim().toLowerCase(),password=String(b.password||'');
+ if(!email||!password)return fail('Invalid credentials',401);
+ const user=await env.DB.prepare('SELECT * FROM shop_customers WHERE email=?').bind(email).first();
+ // Constant additional work for unknown accounts.
+ const salt=user?.password_salt||'d41d8cd98f00b204e9800998ecf8427e';
+ const hash=await hashPassword(password.slice(0,128),salt);
+ if(!user||!sameString(hash,user.password_hash))return fail('Invalid credentials',401);
+ const session=await createSession(env,user.id);
+ return response({user:safeUser(user),...session,emailVerified:false});
+}
+if(p==='/api/account/me'&&request.method==='GET'){
+ const user=await customerSession(request,env);return user?response({user:safeUser(user),emailVerified:false}):fail('Unauthorized',401);
+}
+if(p==='/api/account/orders'&&request.method==='GET'){
+ const user=await customerSession(request,env);if(!user)return fail('Unauthorized',401);
+ const rows=await env.DB.prepare("SELECT id,status,proof_status,payment_status,created_at,total_estimate,approved_quote,courier,tracking_number FROM shop_orders WHERE customer_id=? ORDER BY created_at DESC LIMIT 50").bind(user.id).all();
+ return response({orders:(rows.results||[]).map(o=>({id:o.id,status:o.status,proofStatus:o.proof_status,paymentStatus:o.payment_status,createdAt:o.created_at,estimatedTotal:o.total_estimate,approvedQuote:o.approved_quote,courier:o.courier,trackingNumber:o.tracking_number}))});
+}
+if(p==='/api/account/logout'&&request.method==='POST'){
+ const token=bearer(request);if(/^[a-f0-9]{64}$/.test(token))await env.DB.prepare('DELETE FROM shop_customer_sessions WHERE token_hash=?').bind(await digest(token)).run();return response({ok:true});
+}
+
 if(p==='/api/products/overrides'&&request.method==='GET'){
  const rows=await env.DB.prepare('SELECT product_id,patch_json FROM product_overrides LIMIT 500').all();
  return response({overrides:(rows.results||[]).map(r=>({productId:r.product_id,patch:{active:JSON.parse(r.patch_json).active!==false}}))});
@@ -57,15 +101,16 @@ if(p==='/api/orders'&&request.method==='POST'){
  const body=await readJson(request);if(!await validateTurnstile(body.turnstileToken,request,env))return fail('Bot verification failed',403);
  const customer=validCustomer(body.customer),items=validItems(body.items),sum=Number(body.estimatedTotal);
  const idList=[...new Set(items.map(i=>i.productId))];for(const productId of idList){const override=await env.DB.prepare('SELECT patch_json FROM product_overrides WHERE product_id=?').bind(productId).first();if(override?.patch_json&&JSON.parse(override.patch_json).active===false)return fail('One of the selected products is currently unavailable',409);}if(!Number.isFinite(sum)||sum<=0||sum>10000000)throw Error('Invalid estimate');
+ const owner=await customerSession(request,env);
  const id='PH-'+crypto.randomUUID(),now=new Date().toISOString(),uploadToken=crypto.randomUUID()+'.'+crypto.randomUUID(),uploadHash=await digest(uploadToken);
- await env.DB.batch([env.DB.prepare('INSERT INTO shop_orders(id,phone,customer_json,items_json,total_estimate,status,payment_status,created_at,updated_at,upload_token_hash) VALUES(?,?,?,?,?,?,?,?,?,?)').bind(id,customer.phone,JSON.stringify(customer),JSON.stringify(items),sum,'Pending Review','Unpaid',now,now,uploadHash),env.DB.prepare('INSERT INTO shop_order_events(order_id,status,created_at) VALUES(?,?,?)').bind(id,'Pending Review',now)]);
+ await env.DB.batch([env.DB.prepare('INSERT INTO shop_orders(id,phone,customer_json,items_json,total_estimate,status,payment_status,created_at,updated_at,upload_token_hash,customer_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)').bind(id,customer.phone,JSON.stringify(customer),JSON.stringify(items),sum,'Pending Review','Unpaid',now,now,uploadHash,owner?.id||null),env.DB.prepare('INSERT INTO shop_order_events(order_id,status,created_at) VALUES(?,?,?)').bind(id,'Pending Review',now),env.DB.prepare('INSERT INTO shop_order_notifications(order_id,event_type,payload_json,created_at) VALUES(?,?,?,?)').bind(id,'order_received',JSON.stringify({reference:id}),now)]);
  return response({id,status:'Pending Review',paymentStatus:'Unpaid',uploadToken,uploadExpiresAt:new Date(Date.now()+2*60*60*1000).toISOString()},201);
 }
 if(p==='/api/track'&&request.method==='POST'){
  if(!await limit(request,env,'track'))return fail('Too many tracking requests',429);
  const body=await readJson(request,2000),id=String(body.id??'').trim(),num=phone(body.phone);if(!/^PH-[a-f0-9-]{36}$/.test(id)||num.length!==10)return fail('Order not found',404);
- const o=await env.DB.prepare('SELECT id,phone,status,payment_status,created_at,courier,tracking_number FROM shop_orders WHERE id=? AND phone=?').bind(id,num).first();if(!o)return fail('Order not found',404);
- return response({id:o.id,status:o.status,paymentStatus:o.payment_status,createdAt:o.created_at,courier:o.courier,trackingNumber:o.tracking_number,history:await events(env.DB,id)});
+ const o=await env.DB.prepare('SELECT id,phone,status,payment_status,created_at,courier,tracking_number,proof_status,approved_quote FROM shop_orders WHERE id=? AND phone=?').bind(id,num).first();if(!o)return fail('Order not found',404);
+ return response({id:o.id,status:o.status,paymentStatus:o.payment_status,createdAt:o.created_at,courier:o.courier,trackingNumber:o.tracking_number,proofStatus:o.proof_status,approvedQuote:o.approved_quote,history:await events(env.DB,id)});
 }
 if(p.startsWith('/api/admin/')){
  if(!await authorized(request,env)){
@@ -112,18 +157,21 @@ if(p.startsWith('/api/admin/')){
    const where=terms.length?' WHERE '+terms.join(' AND '):'';
    const q=await env.DB.prepare('SELECT * FROM shop_orders'+where+' ORDER BY created_at DESC LIMIT 50 OFFSET ?').bind(...params,(page-1)*50).all();
    const total=(await env.DB.prepare('SELECT COUNT(*) AS count FROM shop_orders'+where).bind(...params).first()).count;
-   return response({orders:(q.results||[]).map(o=>({id:o.id,customer:JSON.parse(o.customer_json),items:JSON.parse(o.items_json),estimatedTotal:o.total_estimate,status:o.status,paymentStatus:o.payment_status,courier:o.courier,trackingNumber:o.tracking_number,createdAt:o.created_at})),page,total:Number(total),pages:Math.ceil(Number(total)/50)});
+   return response({orders:(q.results||[]).map(o=>({id:o.id,customer:JSON.parse(o.customer_json),items:JSON.parse(o.items_json),estimatedTotal:o.total_estimate,status:o.status,paymentStatus:o.payment_status,courier:o.courier,trackingNumber:o.tracking_number,proofStatus:o.proof_status,approvedQuote:o.approved_quote,adminNote:o.admin_note,createdAt:o.created_at})),page,total:Number(total),pages:Math.ceil(Number(total)/50)});
  }
  const match=p.match(/^\/api\/admin\/orders\/(PH-[a-f0-9-]{36})$/);
  if(match&&request.method==='PATCH'){
   const body=await readJson(request,3000),id=match[1];if(!statuses.includes(body.status)||!payments.includes(body.paymentStatus))return fail('Invalid status');
+  const proofStatus=String(body.proofStatus||'Awaiting Review');if(!['Awaiting Review','Proof Sent','Approved','Changes Requested'].includes(proofStatus))return fail('Invalid proof status');
+  const approvedQuote=body.approvedQuote===null||body.approvedQuote===''||body.approvedQuote===undefined?null:Number(body.approvedQuote);if(approvedQuote!==null&&(!Number.isFinite(approvedQuote)||approvedQuote<=0||approvedQuote>10000000))return fail('Invalid confirmed quote');
+  const adminNote=String(body.adminNote||'').slice(0,1000);
   const courier=String(body.courier||'').slice(0,100),trackingNumber=String(body.trackingNumber||'').slice(0,100);
   const o=await env.DB.prepare('SELECT status FROM shop_orders WHERE id=?').bind(id).first();if(!o)return fail('Not found',404);const now=new Date().toISOString();
-  const cmds=[env.DB.prepare('UPDATE shop_orders SET status=?,payment_status=?,courier=?,tracking_number=?,updated_at=? WHERE id=?').bind(body.status,body.paymentStatus,courier,trackingNumber,now,id)];
+  const cmds=[env.DB.prepare('UPDATE shop_orders SET status=?,payment_status=?,courier=?,tracking_number=?,proof_status=?,approved_quote=?,admin_note=?,updated_at=? WHERE id=?').bind(body.status,body.paymentStatus,courier,trackingNumber,proofStatus,approvedQuote,adminNote,now,id)];
   if(o.status!==body.status)cmds.push(env.DB.prepare('INSERT INTO shop_order_events(order_id,status,created_at) VALUES(?,?,?)').bind(id,body.status,now));
-  cmds.push(env.DB.prepare('INSERT INTO shop_admin_audit(order_id,action,changes_json,created_at) VALUES(?,?,?,?)').bind(id,'fulfilment_update',JSON.stringify({status:body.status,paymentStatus:body.paymentStatus,courier,trackingNumber}),now));
-  await env.DB.batch(cmds);
-  return response({id,status:body.status,paymentStatus:body.paymentStatus});
+  cmds.push(env.DB.prepare('INSERT INTO shop_admin_audit(order_id,action,changes_json,created_at) VALUES(?,?,?,?)').bind(id,'fulfilment_update',JSON.stringify({status:body.status,paymentStatus:body.paymentStatus,courier,trackingNumber,proofStatus,approvedQuote}),now));
+  cmds.push(env.DB.prepare('INSERT INTO shop_order_notifications(order_id,event_type,payload_json,created_at) VALUES(?,?,?,?)').bind(id,'order_updated',JSON.stringify({reference:id,status:body.status,proofStatus}),now));await env.DB.batch(cmds);
+  return response({id,status:body.status,paymentStatus:body.paymentStatus,proofStatus,approvedQuote});
  }
  const files=p.match(/^\/api\/admin\/orders\/(PH-[a-f0-9-]{36})\/artwork$/);
  if(files&&request.method==='GET'){

@@ -578,11 +578,11 @@
         </a>
 
         <!-- Sign In -->
-        <a class="flex flex-col items-center hover:text-black transition-colors cursor-pointer" href="javascript:void(0)" onclick="window.appRouter.openModal('signin-modal')">
+        <a class="flex flex-col items-center hover:text-black transition-colors cursor-pointer" href="javascript:void(0)" onclick="window.location.href='track-order.html'">
           <svg class="w-5 h-5 mb-0.5 text-black" fill="none" stroke="currentColor" viewbox="0 0 24 24">
             <path d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path>
           </svg>
-          <span>Sign In</span>
+          <span>Track Order</span>
         </a>
 
         <!-- Shopping Cart -->
@@ -1603,7 +1603,7 @@
       <button onclick="window.appRouter.closeModal('signin-modal')" class="absolute top-4 right-4 text-[#595959] hover:text-black text-lg" aria-label="Close sign in">✕</button>
       <h3 class="font-display font-bold text-lg text-black">Sign in to Printhubbs</h3>
       <p class="text-xs text-[#595959]">Access saved projects, order receipts, and 1-click reordering.</p>
-      <form onsubmit="event.preventDefault(); window.appRouter.closeModal('signin-modal'); window.showToast('Logged in successfully.', 'success');" class="space-y-3">
+      <form onsubmit="event.preventDefault(); window.appRouter.closeModal('signin-modal'); window.location.href='track-order.html';" class="space-y-3">
         <div>
           <label class="block text-xs font-bold text-black mb-1">Email Address</label>
           <input type="email" required placeholder="Enter your email" class="w-full input-atelier px-3 text-xs" />
@@ -1644,7 +1644,7 @@
         <div>
           <h4 class="text-xs font-bold uppercase tracking-wider text-white mb-3">Let us help</h4>
           <ul class="space-y-2 text-xs text-white/70">
-            <li><a class="hover:text-black transition cursor-pointer" href="javascript:void(0)" onclick="window.appRouter.navigate('projects')">My Account</a></li>
+            <li><a class="hover:text-black transition cursor-pointer" href="javascript:void(0)" onclick="window.location.href='track-order.html'">Track Order</a></li>
             <li><a class="hover:text-black transition cursor-pointer" href="javascript:void(0)" onclick="window.appRouter.openModal('help-modal')">Contact us</a></li>
             <li><a class="hover:text-black transition cursor-pointer" href="javascript:void(0)" onclick="window.showToast('Corporate bulk inquiry form opened', 'info')">Bulk Order Inquiry</a></li>
           </ul>

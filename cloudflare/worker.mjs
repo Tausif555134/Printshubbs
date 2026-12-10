@@ -53,7 +53,7 @@ if(p==='/api/orders'&&request.method==='POST'){
  const customer=validCustomer(body.customer),items=validItems(body.items),sum=Number(body.estimatedTotal);if(!Number.isFinite(sum)||sum<=0||sum>10000000)throw Error('Invalid estimate');
  const id='PH-'+crypto.randomUUID(),now=new Date().toISOString(),uploadToken=crypto.randomUUID()+'.'+crypto.randomUUID(),uploadHash=await digest(uploadToken);
  await env.DB.batch([env.DB.prepare('INSERT INTO shop_orders(id,phone,customer_json,items_json,total_estimate,status,payment_status,created_at,updated_at,upload_token_hash) VALUES(?,?,?,?,?,?,?,?,?,?)').bind(id,customer.phone,JSON.stringify(customer),JSON.stringify(items),sum,'Pending Review','Unpaid',now,now,uploadHash),env.DB.prepare('INSERT INTO shop_order_events(order_id,status,created_at) VALUES(?,?,?)').bind(id,'Pending Review',now)]);
- return response({id,status:'Pending Review',paymentStatus:'Unpaid',uploadToken},201);
+ return response({id,status:'Pending Review',paymentStatus:'Unpaid',uploadToken,uploadExpiresAt:new Date(Date.now()+2*60*60*1000).toISOString()},201);
 }
 if(p==='/api/track'&&request.method==='POST'){
  if(!await limit(request,env,'track'))return fail('Too many tracking requests',429);
@@ -125,7 +125,7 @@ const upload=p.match(/^\/api\/orders\/(PH-[a-f0-9-]{36})\/artwork$/);
 if(upload&&request.method==='POST'){
  if(!await limit(request,env,'upload'))return fail('Too many uploads',429);
  const id=upload[1],token=(request.headers.get('Authorization')||'').replace(/^Bearer /,'');if(token.length<60)return fail('Invalid upload authorization',403);
- const o=await env.DB.prepare('SELECT id FROM shop_orders WHERE id=? AND upload_token_hash=?').bind(id,await digest(token)).first();if(!o)return fail('Invalid upload authorization',403);
+ const o=await env.DB.prepare('SELECT id,status,created_at FROM shop_orders WHERE id=? AND upload_token_hash=?').bind(id,await digest(token)).first();if(!o||['Cancelled','Delivered'].includes(o.status)||Date.now()-Date.parse(o.created_at)>2*60*60*1000)return fail('Upload permission expired or invalid',403);
  const length=Number(request.headers.get('Content-Length')||0);if(length>10*1024*1024+1024)return fail('File too large',413);
  const count=await env.DB.prepare('SELECT COUNT(*) AS n FROM shop_artwork WHERE order_id=?').bind(id).first();if(Number(count?.n||0)>=10)return fail('Maximum 10 files per order',429);
  const form=await request.formData();const file=form.get('file');if(!(file instanceof File))return fail('File required');if(file.size<1||file.size>10*1024*1024)return fail('File must be under 10 MB',413);

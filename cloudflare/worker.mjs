@@ -1,13 +1,14 @@
 // Printshubbs Cloudflare Worker: D1 orders + private R2 artwork, no payments.
 const statuses = ['Pending Review','Awaiting Payment','Confirmed','In Production','Shipped','Delivered','Cancelled'];
+const catalogueIds=new Set(["royal-shadi-card","gold-laser-shadi-card","floral-pastel-shadi-card","standard-visiting-cards","classic-visiting-cards","rounded-corner-visiting-cards","square-visiting-cards","leaf-visiting-cards","oval-visiting-cards","circle-visiting-cards","custom-shape-visiting-cards","glossy-visiting-cards","matte-visiting-cards","non-tearable-visiting-cards","spot-uv-visiting-cards","raised-foil-visiting-cards","premium-plus-glossy","magnetic-visiting-cards","transparent-visiting-cards","bulk-visiting-cards","velvet-touch-visiting-cards","pearl-visiting-cards","kraft-visiting-cards","id-cards-badges","care-clinic","luxury-dark-monogram","nexus-tech-startup","modern-executive","neeta-rai-classic","studio-rai-creative","flex-printing","pamphlets-posters","tags","office-files","letterheads","custom-envelopes","digital-paper-printing","atm-pouches","bill-books","stickers-labels","custom-pens"]);
 const payments = ['Unpaid','Paid','Refunded'];
 const allowedMime = new Set(['application/pdf','image/png','image/jpeg','image/webp']);
-const globalCors = {'Access-Control-Allow-Origin':'null','Access-Control-Allow-Methods':'GET,POST,PATCH,OPTIONS','Access-Control-Allow-Headers':'Content-Type,Authorization,X-Order-Phone','Access-Control-Max-Age':'600'};
+const globalCors = {'Access-Control-Allow-Methods':'GET,POST,PATCH,OPTIONS','Access-Control-Allow-Headers':'Content-Type,Authorization,X-Order-Phone','Access-Control-Max-Age':'600'};
 function response(data, status=200) { return new Response(JSON.stringify(data),{status,headers:{...globalCors,'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}}); }
 function fail(message,status=400){return response({error:message},status);}
 function phone(x) {return String(x??'').replace(/\D/g,'').slice(-10);}
 function validCustomer(raw){let c={};for(const k of ['name','phone','address','city','state','pincode','gstin'])c[k]=typeof raw?.[k]==='string'?raw[k].trim().slice(0,250):'';if(c.name.length<2||phone(c.phone).length!==10||c.address.length<8||!c.city||!c.state||!/^\d{6}$/.test(c.pincode))throw Error('Invalid customer details');c.phone=phone(c.phone);return c;}
-function validItems(raw){if(!Array.isArray(raw)||raw.length<1||raw.length>30)throw Error('Invalid cart');return raw.map(item=>{if(typeof item.productId!=='string'||!item.productId||!Number.isInteger(item.quantity)||item.quantity<1||item.quantity>100000)throw Error('Invalid cart item');const out={};for(const k of ['productId','title','quantity','matter','paperStock','finish','sides','size','color','totalPrice']){const x=item[k];out[k]=typeof x==='string'?x.slice(0,3000):typeof x==='number'&&Number.isFinite(x)?x:null;}return out;});}
+function validItems(raw){if(!Array.isArray(raw)||raw.length<1||raw.length>30)throw Error('Invalid cart');return raw.map(item=>{if(typeof item.productId!=='string'||!catalogueIds.has(item.productId)||!Number.isInteger(item.quantity)||item.quantity<1||item.quantity>100000)throw Error('Invalid cart item');const out={};for(const k of ['productId','title','quantity','matter','paperStock','finish','sides','size','color','totalPrice']){const x=item[k];out[k]=typeof x==='string'?x.slice(0,3000):typeof x==='number'&&Number.isFinite(x)?x:null;}return out;});}
 async function readJson(request,limit=120000){const reader=request.body?.getReader();if(!reader)throw Error('Invalid JSON');let size=0;const chunks=[];try{while(true){const {value,done}=await reader.read();if(done)break;size+=value.byteLength;if(size>limit){await reader.cancel();throw Error('Payload too large');}chunks.push(value);}}finally{reader.releaseLock();}const bytes=new Uint8Array(size);let i=0;for(const chunk of chunks){bytes.set(chunk,i);i+=chunk.length;}try{return JSON.parse(new TextDecoder().decode(bytes));}catch{throw Error('Invalid JSON');}}
 async function authorized(request,env){const key=env.ADMIN_KEY;if(!key||key.length<24)return false;const actual=request.headers.get('Authorization')||'';const expected='Bearer '+key;const a=new TextEncoder().encode(actual),b=new TextEncoder().encode(expected);if(a.length!==b.length)return false;let diff=0;for(let i=0;i<a.length;i++)diff|=a[i]^b[i];return diff===0;}
 async function events(db,id){const result=await db.prepare('SELECT status, created_at AS at FROM shop_order_events WHERE order_id=? ORDER BY id ASC').bind(id).all();return result.results||[];}
@@ -47,10 +48,15 @@ const fail=(message,status=400)=>response({error:message},status);
 if(!allowed)return fail('Origin not permitted',403);
 if(request.method==='OPTIONS')return new Response(null,{status:204,headers:cors});if(!env.DB||!env.ARTWORK)return fail('Storage not configured',503);const url=new URL(request.url),p=url.pathname;try{
 if(p==='/api/health'&&request.method==='GET')return response({ok:true,storage:'Cloudflare D1 and R2'});
+if(p==='/api/products/overrides'&&request.method==='GET'){
+ const rows=await env.DB.prepare('SELECT product_id,patch_json FROM product_overrides LIMIT 500').all();
+ return response({overrides:(rows.results||[]).map(r=>({productId:r.product_id,patch:{active:JSON.parse(r.patch_json).active!==false}}))});
+}
 if(p==='/api/orders'&&request.method==='POST'){
  if(!await limit(request,env,'orders'))return fail('Too many orders. Try again later.',429);
  const body=await readJson(request);if(!await validateTurnstile(body.turnstileToken,request,env))return fail('Bot verification failed',403);
- const customer=validCustomer(body.customer),items=validItems(body.items),sum=Number(body.estimatedTotal);if(!Number.isFinite(sum)||sum<=0||sum>10000000)throw Error('Invalid estimate');
+ const customer=validCustomer(body.customer),items=validItems(body.items),sum=Number(body.estimatedTotal);
+ const idList=[...new Set(items.map(i=>i.productId))];for(const productId of idList){const override=await env.DB.prepare('SELECT patch_json FROM product_overrides WHERE product_id=?').bind(productId).first();if(override?.patch_json&&JSON.parse(override.patch_json).active===false)return fail('One of the selected products is currently unavailable',409);}if(!Number.isFinite(sum)||sum<=0||sum>10000000)throw Error('Invalid estimate');
  const id='PH-'+crypto.randomUUID(),now=new Date().toISOString(),uploadToken=crypto.randomUUID()+'.'+crypto.randomUUID(),uploadHash=await digest(uploadToken);
  await env.DB.batch([env.DB.prepare('INSERT INTO shop_orders(id,phone,customer_json,items_json,total_estimate,status,payment_status,created_at,updated_at,upload_token_hash) VALUES(?,?,?,?,?,?,?,?,?,?)').bind(id,customer.phone,JSON.stringify(customer),JSON.stringify(items),sum,'Pending Review','Unpaid',now,now,uploadHash),env.DB.prepare('INSERT INTO shop_order_events(order_id,status,created_at) VALUES(?,?,?)').bind(id,'Pending Review',now)]);
  return response({id,status:'Pending Review',paymentStatus:'Unpaid',uploadToken,uploadExpiresAt:new Date(Date.now()+2*60*60*1000).toISOString()},201);
@@ -86,7 +92,16 @@ if(p.startsWith('/api/admin/')){
    const count=await env.DB.prepare("SELECT COUNT(DISTINCT phone) AS count FROM shop_orders "+where).bind(...params).first();
    return response({customers:(result.results||[]).map(x=>({phone:x.phone,customer:JSON.parse(x.customer_json),totalOrders:Number(x.total_orders),estimatedTotal:Number(x.estimated_total),lastOrder:x.last_order})),total:Number(count.count),page,source:'ordering_customers_only'});
  }
- if(p==='/api/admin/products'&&request.method==='GET'){
+ const productUpdate=p.match(/^\/api\/admin\/products\/([a-z0-9-]{2,80})$/);
+ if(productUpdate&&request.method==='PATCH'){
+  const body=await readJson(request,500),id=productUpdate[1];
+  if(!catalogueIds.has(id))return fail('Unknown product',404);
+  if(typeof body.active!=='boolean')return fail('Availability must be true or false');
+  const now=new Date().toISOString();
+  await env.DB.prepare("INSERT INTO product_overrides(product_id,patch_json,updated_at) VALUES(?,?,?) ON CONFLICT(product_id) DO UPDATE SET patch_json=excluded.patch_json,updated_at=excluded.updated_at").bind(id,JSON.stringify({active:body.active}),now).run();
+  return response({productId:id,patch:{active:body.active},updatedAt:now});
+ }
+  if(p==='/api/admin/products'&&request.method==='GET'){
    const entries=await env.DB.prepare('SELECT product_id,patch_json,updated_at FROM product_overrides ORDER BY updated_at DESC LIMIT 250').all();
    return response({overrides:(entries.results||[]).map(row=>({productId:row.product_id,patch:JSON.parse(row.patch_json),updatedAt:row.updated_at})),note:'Only D1 product overrides are shown; base catalogue is stored in storefront JS.'});
  }

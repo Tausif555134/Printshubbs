@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../cloudflare/worker.mjs';
 const schema = [
-"CREATE TABLE shop_orders(id TEXT PRIMARY KEY,phone TEXT,customer_json TEXT,items_json TEXT,total_estimate REAL,status TEXT,payment_status TEXT,courier TEXT DEFAULT '',tracking_number TEXT DEFAULT '',created_at TEXT,updated_at TEXT,upload_token_hash TEXT,customer_id TEXT,approved_quote REAL,proof_status TEXT NOT NULL DEFAULT 'Awaiting Review',admin_note TEXT NOT NULL DEFAULT '')",
+"CREATE TABLE shop_orders(id TEXT PRIMARY KEY,phone TEXT,customer_json TEXT,items_json TEXT,total_estimate REAL,status TEXT,payment_status TEXT,courier TEXT DEFAULT '',tracking_number TEXT DEFAULT '',created_at TEXT,updated_at TEXT,upload_token_hash TEXT,customer_id TEXT,approved_quote REAL,proof_status TEXT NOT NULL DEFAULT 'Awaiting Review',admin_note TEXT NOT NULL DEFAULT '',reference_estimate REAL)",
 "CREATE TABLE shop_order_events(id INTEGER PRIMARY KEY AUTOINCREMENT,order_id TEXT,status TEXT,created_at TEXT)",
 "CREATE TABLE shop_artwork(id TEXT PRIMARY KEY,order_id TEXT,object_key TEXT,filename TEXT,mime_type TEXT,bytes INT,created_at TEXT)",
 "CREATE TABLE shop_request_limits(key TEXT,bucket INTEGER,n INTEGER,PRIMARY KEY(key,bucket))",
@@ -31,11 +31,13 @@ test('order -> tracking -> admin -> artwork',async()=>{
  assert.equal((await api(e,'/api/health')).status,200);
  const create=await api(e,'/api/orders','POST',order);assert.equal(create.status,201);const id=create.body.id;
  assert.equal(create.body.paymentStatus,'Unpaid');
+ assert.equal(create.body.referenceEstimate,200);
  assert.ok(create.body.uploadToken.length>60);
  assert.equal((await api(e,'/api/orders/'+id+'/artwork','POST',new FormData(),{'X-Order-Phone':customer.phone})).status,403);
  assert.equal((await api(e,'/api/track','POST',{id,phone:'8888888888'})).status,404);
  assert.equal((await api(e,'/api/admin/orders')).status,401);
  assert.equal((await api(e,'/api/admin/orders','GET',null,key)).body.orders.length,1);
+ assert.equal((await api(e,'/api/admin/orders','GET',null,key)).body.orders[0].referenceEstimate,200);
  assert.equal((await api(e,'/api/admin/orders/'+id,'PATCH',{status:'In Production',paymentStatus:'Unpaid',courier:'Local',trackingNumber:'A123'},key)).status,200);
  const tracked=(await api(e,'/api/track','POST',{id,phone:customer.phone})).body;
  assert.equal((await api(e,'/api/admin/overview','GET',null,key)).body.total,1);
@@ -79,3 +81,5 @@ test('admin approves quote and proof status without changing client estimate',as
  const invalid=await api(e,'/api/admin/orders/'+id,'PATCH',{status:'Confirmed',paymentStatus:'Unpaid',approvedQuote:-5,proofStatus:'Proof Sent'},headers);
  assert.equal(invalid.status,400);
 });
+
+test('reference estimate cannot be changed by browser-submitted price',async()=>{const e=environment();const altered=await api(e,'/api/orders','POST',{...order,estimatedTotal:1,items:[{productId:'standard-visiting-cards',quantity:100,totalPrice:1}]});assert.equal(altered.status,201);assert.equal(altered.body.referenceEstimate,200);const row=(await api(e,'/api/admin/orders','GET',null,{Authorization:'Bearer '+e.ADMIN_KEY})).body.orders[0];assert.equal(row.estimatedTotal,1);assert.equal(row.referenceEstimate,200);});

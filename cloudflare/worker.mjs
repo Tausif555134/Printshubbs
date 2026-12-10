@@ -1,6 +1,34 @@
 // Printshubbs Cloudflare Worker: D1 orders + private R2 artwork, no payments.
 const referenceTiers={"royal-shadi-card":[[50,450],[100,850],[250,1950],[500,3600],[1000,6500]],"gold-laser-shadi-card":[[50,520],[100,980],[250,2250],[500,4200],[1000,7800]],"floral-pastel-shadi-card":[[50,380],[100,720],[250,1650],[500,3100],[1000,5800]],"standard-visiting-cards":[[100,200],[250,450],[500,800],[1000,1400],[2500,3250]],"classic-visiting-cards":[[100,230],[250,520],[500,920]],"rounded-corner-visiting-cards":[[100,250],[250,550],[500,990],[1000,1750]],"square-visiting-cards":[[100,250],[250,550],[500,990]],"leaf-visiting-cards":[[100,270],[250,600]],"oval-visiting-cards":[[100,270],[250,600]],"circle-visiting-cards":[[100,270],[250,600]],"custom-shape-visiting-cards":[[100,350],[250,800]],"glossy-visiting-cards":[[100,200],[250,450],[500,800],[1000,1400]],"matte-visiting-cards":[[100,200],[250,450],[500,800],[1000,1400]],"non-tearable-visiting-cards":[[100,385],[250,875],[500,1600]],"spot-uv-visiting-cards":[[100,620],[250,1400],[500,2600]],"raised-foil-visiting-cards":[[100,900],[250,2100],[500,3900]],"premium-plus-glossy":[[100,305],[250,700],[500,1300]],"magnetic-visiting-cards":[[25,355],[50,650],[100,1150]],"transparent-visiting-cards":[[100,1050],[250,2400],[500,4400]],"bulk-visiting-cards":[[1500,1500],[3000,2700],[5000,4250]],"velvet-touch-visiting-cards":[[100,300],[250,700],[500,1300]],"pearl-visiting-cards":[[100,530],[250,1250],[500,2350]],"kraft-visiting-cards":[[100,530],[250,1250],[500,2350]],"id-cards-badges":[[10,150],[25,325],[50,550],[100,900],[250,2000]],"care-clinic":[[100,200],[250,450],[500,800],[1000,1400]],"luxury-dark-monogram":[[100,250],[250,550],[500,990]],"nexus-tech-startup":[[100,220],[250,490],[500,880]],"modern-executive":[[100,240],[250,530]],"neeta-rai-classic":[[100,200],[250,450]],"studio-rai-creative":[[100,260],[250,580]],"flex-printing":[[1,180],[2,340],[5,800],[10,1500]],"pamphlets-posters":[[100,350],[500,1250],[1000,1950],[2500,4200]],"tags":[[100,220],[250,480],[500,850],[1000,1500]],"office-files":[[25,420],[50,780],[100,1450],[250,3250]],"letterheads":[[100,450],[250,950],[500,1650],[1000,2800]],"custom-envelopes":[[100,350],[250,780],[500,1400],[1000,2400]],"digital-paper-printing":[[50,150],[100,260],[250,580],[500,1050]],"atm-pouches":[[100,280],[250,620],[500,1100],[1000,1900]],"bill-books":[[5,320],[10,580],[25,1350],[50,2500]],"stickers-labels":[[100,250],[250,550],[500,950],[1000,1650]],"custom-pens":[[25,350],[50,620],[100,1100],[250,2400]]};
 function referenceEstimate(items){let total=0;for(const item of items){const tiers=referenceTiers[item.productId]||[];const matching=tiers.find(x=>x[0]===item.quantity);if(!matching)return null;total+=matching[1];}return Number(total.toFixed(2));}
+
+function validCatalogueProduct(raw,id) {
+ const name=String(raw.name||'').trim(),category=String(raw.category||'').trim(),subtitle=String(raw.subtitle||'').trim(),image=String(raw.image||'').trim();
+ if(name.length<2||name.length>120||! /^[a-z0-9-]{2,60}$/.test(category)||subtitle.length>700)throw Error('Invalid product details');
+ if(image&&image.length>500)throw Error('Invalid image URL');
+ if(image&&!(/^https:\/\/[^\s"'<>]+$/i.test(image)||/^assets\/images\/products\/[a-zA-Z0-9_.-]+$/.test(image)))throw Error('Image must use HTTPS or an approved catalogue asset');
+ const active=raw.active!==false,trackStock=raw.trackStock===true;
+ const stock=raw.stock===null||raw.stock===undefined||raw.stock===''?null:Number(raw.stock);
+ if(trackStock&&(!Number.isSafeInteger(stock)||stock<0||stock>10000000))throw Error('Stock quantity must be a positive or zero whole number');
+ const tiers=raw.quantities;
+ if(!Array.isArray(tiers)||tiers.length<1||tiers.length>12)throw Error('Provide 1-12 quantity/price tiers');
+ const seen=new Set(),quantities=[];
+ for(const t of tiers){const qty=Number(t.qty),price=Number(t.price);if(!Number.isSafeInteger(qty)||qty<1||qty>10000000||!Number.isFinite(price)||price<1||price>10000000||seen.has(qty))throw Error('Invalid quantity pricing');seen.add(qty);quantities.push({qty,price:Math.round(price*100)/100,perUnit:(price/qty).toFixed(2)});}
+ quantities.sort((a,b)=>a.qty-b.qty);
+ return {id,name,fullName:name,category,categoryLabel:category.replaceAll('-',' '),subtitle,image,active,trackStock,stock:trackStock?stock:null,quantities};
+}
+function catalogPatch(product){return {name:product.name,fullName:product.name,category:product.category,categoryLabel:product.categoryLabel,subtitle:product.subtitle,image:product.image,active:product.active,trackStock:product.trackStock,stock:product.stock,quantities:product.quantities};}
+async function loadCatalogue(env){
+ const [overrides,custom]=await Promise.all([env.DB.prepare('SELECT product_id,patch_json FROM product_overrides').all(),env.DB.prepare('SELECT id,product_json FROM shop_custom_products').all()]);
+ const existing=new Map((overrides.results||[]).map(x=>[x.product_id,JSON.parse(x.patch_json)]));
+ const extra=new Map((custom.results||[]).map(x=>[x.id,JSON.parse(x.product_json)]));
+ return {existing,extra};
+}
+function productTier(id,quantity,entry,custom){
+ const tiers=custom?.quantities||entry?.quantities||referenceTiers[id]?.map(([qty,price])=>({qty,price}))||[];
+ return tiers.find(t=>t.qty===quantity)?.price??null;
+}
+
 const statuses = ['Pending Review','Awaiting Payment','Confirmed','In Production','Shipped','Delivered','Cancelled'];
 const catalogueIds=new Set(["royal-shadi-card","gold-laser-shadi-card","floral-pastel-shadi-card","standard-visiting-cards","classic-visiting-cards","rounded-corner-visiting-cards","square-visiting-cards","leaf-visiting-cards","oval-visiting-cards","circle-visiting-cards","custom-shape-visiting-cards","glossy-visiting-cards","matte-visiting-cards","non-tearable-visiting-cards","spot-uv-visiting-cards","raised-foil-visiting-cards","premium-plus-glossy","magnetic-visiting-cards","transparent-visiting-cards","bulk-visiting-cards","velvet-touch-visiting-cards","pearl-visiting-cards","kraft-visiting-cards","id-cards-badges","care-clinic","luxury-dark-monogram","nexus-tech-startup","modern-executive","neeta-rai-classic","studio-rai-creative","flex-printing","pamphlets-posters","tags","office-files","letterheads","custom-envelopes","digital-paper-printing","atm-pouches","bill-books","stickers-labels","custom-pens"]);
 const payments = ['Unpaid','Paid','Refunded'];
@@ -10,7 +38,7 @@ function response(data, status=200) { return new Response(JSON.stringify(data),{
 function fail(message,status=400){return response({error:message},status);}
 function phone(x) {return String(x??'').replace(/\D/g,'').slice(-10);}
 function validCustomer(raw){let c={};for(const k of ['name','phone','address','city','state','pincode','gstin'])c[k]=typeof raw?.[k]==='string'?raw[k].trim().slice(0,250):'';if(c.name.length<2||phone(c.phone).length!==10||c.address.length<8||!c.city||!c.state||!/^\d{6}$/.test(c.pincode))throw Error('Invalid customer details');c.phone=phone(c.phone);return c;}
-function validItems(raw){if(!Array.isArray(raw)||raw.length<1||raw.length>30)throw Error('Invalid cart');return raw.map(item=>{if(typeof item.productId!=='string'||!catalogueIds.has(item.productId)||!Number.isInteger(item.quantity)||item.quantity<1||item.quantity>100000)throw Error('Invalid cart item');const out={};for(const k of ['productId','title','quantity','matter','paperStock','finish','sides','size','color','totalPrice']){const x=item[k];out[k]=typeof x==='string'?x.slice(0,3000):typeof x==='number'&&Number.isFinite(x)?x:null;}return out;});}
+function validItems(raw){if(!Array.isArray(raw)||raw.length<1||raw.length>30)throw Error('Invalid cart');return raw.map(item=>{if(typeof item.productId!=='string'||! /^[a-z0-9-]{2,80}$/.test(item.productId)||!Number.isInteger(item.quantity)||item.quantity<1||item.quantity>100000)throw Error('Invalid cart item');const out={};for(const k of ['productId','title','quantity','matter','paperStock','finish','sides','size','color','totalPrice']){const x=item[k];out[k]=typeof x==='string'?x.slice(0,3000):typeof x==='number'&&Number.isFinite(x)?x:null;}return out;});}
 async function readJson(request,limit=120000){const reader=request.body?.getReader();if(!reader)throw Error('Invalid JSON');let size=0;const chunks=[];try{while(true){const {value,done}=await reader.read();if(done)break;size+=value.byteLength;if(size>limit){await reader.cancel();throw Error('Payload too large');}chunks.push(value);}}finally{reader.releaseLock();}const bytes=new Uint8Array(size);let i=0;for(const chunk of chunks){bytes.set(chunk,i);i+=chunk.length;}try{return JSON.parse(new TextDecoder().decode(bytes));}catch{throw Error('Invalid JSON');}}
 async function authorized(request,env){const key=env.ADMIN_KEY;if(!key||key.length<24)return false;const actual=request.headers.get('Authorization')||'';const expected='Bearer '+key;const a=new TextEncoder().encode(actual),b=new TextEncoder().encode(expected);if(a.length!==b.length)return false;let diff=0;for(let i=0;i<a.length;i++)diff|=a[i]^b[i];return diff===0;}
 async function events(db,id){const result=await db.prepare('SELECT status, created_at AS at FROM shop_order_events WHERE order_id=? ORDER BY id ASC').bind(id).all();return result.results||[];}
@@ -115,6 +143,12 @@ if(p==='/api/account/logout'&&request.method==='POST'){
  const token=bearer(request);if(/^[a-f0-9]{64}$/.test(token))await env.DB.prepare('DELETE FROM shop_customer_sessions WHERE token_hash=?').bind(await digest(token)).run();return response({ok:true});
 }
 
+
+if(p==='/api/catalog'&&request.method==='GET'){
+ const catalogue=await loadCatalogue(env);
+ return response({overrides:[...catalogue.existing].map(([productId,patch])=>({productId,patch})),products:[...catalogue.extra.values()]});
+}
+
 if(p==='/api/products/overrides'&&request.method==='GET'){
  const rows=await env.DB.prepare('SELECT product_id,patch_json FROM product_overrides LIMIT 500').all();
  return response({overrides:(rows.results||[]).map(r=>({productId:r.product_id,patch:{active:JSON.parse(r.patch_json).active!==false}}))});
@@ -122,8 +156,18 @@ if(p==='/api/products/overrides'&&request.method==='GET'){
 if(p==='/api/orders'&&request.method==='POST'){
  if(!await limit(request,env,'orders'))return fail('Too many orders. Try again later.',429);
  const body=await readJson(request);if(!await validateTurnstile(body.turnstileToken,request,env))return fail('Bot verification failed',403);
- const customer=validCustomer(body.customer),items=validItems(body.items),sum=Number(body.estimatedTotal),reference=referenceEstimate(items);
- const idList=[...new Set(items.map(i=>i.productId))];for(const productId of idList){const override=await env.DB.prepare('SELECT patch_json FROM product_overrides WHERE product_id=?').bind(productId).first();if(override?.patch_json&&JSON.parse(override.patch_json).active===false)return fail('One of the selected products is currently unavailable',409);}if(!Number.isFinite(sum)||sum<=0||sum>10000000)throw Error('Invalid estimate');
+ const customer=validCustomer(body.customer),items=validItems(body.items),sum=Number(body.estimatedTotal);
+ const catalogue=await loadCatalogue(env);let reference=0,referenceAvailable=true;
+ const orderedById=new Map();for(const line of items)orderedById.set(line.productId,(orderedById.get(line.productId)||0)+line.quantity);
+ for(const item of items){
+  const isBase=catalogueIds.has(item.productId),added=catalogue.extra.get(item.productId),override=catalogue.existing.get(item.productId);
+  if(!isBase&&!added)return fail('Unknown product',400);
+  const p=added||override||{},stock=p.trackStock===true?p.stock:null;
+  if(p.active===false||stock!==null&&stock!==undefined&&stock<orderedById.get(item.productId))return fail('Product unavailable or insufficient stock: '+item.productId,409);
+  const tier=productTier(item.productId,item.quantity,override,added);
+  if(tier===null)referenceAvailable=false;else reference+=tier;
+ }
+ reference=referenceAvailable?Math.round(reference*100)/100:null;if(!Number.isFinite(sum)||sum<=0||sum>10000000)throw Error('Invalid estimate');
  const owner=await customerSession(request,env);
  const id='PH-'+crypto.randomUUID(),now=new Date().toISOString(),uploadToken=crypto.randomUUID()+'.'+crypto.randomUUID(),uploadHash=await digest(uploadToken);
  await env.DB.batch([env.DB.prepare('INSERT INTO shop_orders(id,phone,customer_json,items_json,total_estimate,status,payment_status,created_at,updated_at,upload_token_hash,customer_id,reference_estimate) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').bind(id,customer.phone,JSON.stringify(customer),JSON.stringify(items),sum,'Pending Review','Unpaid',now,now,uploadHash,owner?.id||null,reference),env.DB.prepare('INSERT INTO shop_order_events(order_id,status,created_at) VALUES(?,?,?)').bind(id,'Pending Review',now),env.DB.prepare('INSERT INTO shop_order_notifications(order_id,event_type,payload_json,created_at) VALUES(?,?,?,?)').bind(id,'order_received',JSON.stringify({reference:id}),now)]);
@@ -190,16 +234,52 @@ if(p.startsWith('/api/admin/')){
    const count=await env.DB.prepare("SELECT COUNT(DISTINCT phone) AS count FROM shop_orders "+where).bind(...params).first();
    return response({customers:(result.results||[]).map(x=>({phone:x.phone,customer:JSON.parse(x.customer_json),totalOrders:Number(x.total_orders),estimatedTotal:Number(x.estimated_total),lastOrder:x.last_order})),total:Number(count.count),page,source:'ordering_customers_only'});
  }
- const productUpdate=p.match(/^\/api\/admin\/products\/([a-z0-9-]{2,80})$/);
- if(productUpdate&&request.method==='PATCH'){
-  const body=await readJson(request,500),id=productUpdate[1];
-  if(!catalogueIds.has(id))return fail('Unknown product',404);
-  if(typeof body.active!=='boolean')return fail('Availability must be true or false');
-  const now=new Date().toISOString();
-  await env.DB.prepare("INSERT INTO product_overrides(product_id,patch_json,updated_at) VALUES(?,?,?) ON CONFLICT(product_id) DO UPDATE SET patch_json=excluded.patch_json,updated_at=excluded.updated_at").bind(id,JSON.stringify({active:body.active}),now).run();
-  return response({productId:id,patch:{active:body.active},updatedAt:now});
+
+ if(p==='/api/admin/catalog'&&request.method==='GET'){
+   const catalogue=await loadCatalogue(env);
+   return response({overrides:[...catalogue.existing].map(([productId,patch])=>({productId,patch})),products:[...catalogue.extra.values()]});
  }
-  if(p==='/api/admin/products'&&request.method==='GET'){
+ if(p==='/api/admin/catalog'&&request.method==='POST'){
+   const body=await readJson(request,12000),id=String(body.id||'').trim().toLowerCase();
+   if(!/^custom-[a-z0-9-]{3,55}$/.test(id))return fail('Custom product ID must begin with custom-',400);
+   if(catalogueIds.has(id))return fail('Product already exists',409);
+   const catalogue=await loadCatalogue(env);if(catalogue.extra.has(id))return fail('Product already exists',409);
+   const product=validCatalogueProduct(body,id),now=new Date().toISOString();
+   await env.DB.prepare('INSERT INTO shop_custom_products(id,product_json,created_at,updated_at) VALUES(?,?,?,?)').bind(id,JSON.stringify(product),now,now).run();
+   return response({product},201);
+ }
+ const editProduct=p.match(/^\/api\/admin\/catalog\/([a-z0-9-]{2,80})$/);
+ if(editProduct&&request.method==='PATCH'){
+   const id=editProduct[1],body=await readJson(request,12000),catalogue=await loadCatalogue(env);
+   const isBase=catalogueIds.has(id),added=catalogue.extra.get(id);
+   if(!isBase&&!added)return fail('Unknown product',404);
+   // Legacy products have original name/image/options in static data; allow field-specific edits instead of requiring full product replacement.
+   if(isBase){
+    const previous=catalogue.existing.get(id)||{};
+    const update={...previous};
+    if(Object.hasOwn(body,'active')){if(typeof body.active!=='boolean')return fail('Invalid availability');update.active=body.active;}
+    if(Object.hasOwn(body,'trackStock')){if(typeof body.trackStock!=='boolean')return fail('Invalid stock tracking');update.trackStock=body.trackStock;}
+    if(Object.hasOwn(body,'stock')){const n=body.stock===null?null:Number(body.stock);if(n!==null&&(!Number.isSafeInteger(n)||n<0||n>10000000))return fail('Invalid stock quantity');update.stock=n;}
+    if(Object.hasOwn(body,'category')){if(typeof body.category!=='string'||! /^[a-z0-9-]{2,60}$/.test(body.category))return fail('Invalid category');update.category=body.category;update.categoryLabel=body.category.replaceAll('-',' ');}
+    if(Object.hasOwn(body,'name')){if(typeof body.name!=='string'||body.name.trim().length<2||body.name.length>120)return fail('Invalid product name');update.name=body.name.trim();}
+    if(Object.hasOwn(body,'subtitle')){if(typeof body.subtitle!=='string'||body.subtitle.length>700)return fail('Invalid description');update.subtitle=body.subtitle.trim();}
+    if(Object.hasOwn(body,'image')){const v=String(body.image||'');if(v&& !(/^https:\/\/[^\s"'<>]+$/i.test(v)||/^assets\/images\/products\/[a-zA-Z0-9_.-]+$/.test(v))||v.length>500)return fail('Invalid image URL');update.image=v;}
+    if(Object.hasOwn(body,'quantities')){
+     if(!Array.isArray(body.quantities)||!body.quantities.length||body.quantities.length>12)return fail('Invalid price tiers');
+     const seen=new Set();update.quantities=[];
+     for(const row of body.quantities){const qty=Number(row.qty),price=Number(row.price);if(!Number.isSafeInteger(qty)||qty<1||qty>10000000||!Number.isFinite(price)||price<1||price>10000000||seen.has(qty))return fail('Invalid quantity or price');seen.add(qty);update.quantities.push({qty,price:Math.round(price*100)/100,perUnit:(price/qty).toFixed(2)});}
+     update.quantities.sort((a,b)=>a.qty-b.qty);
+    }
+    if(update.trackStock===true&&!Number.isSafeInteger(update.stock))return fail('Enter stock quantity to enable tracking');
+    await env.DB.prepare("INSERT INTO product_overrides(product_id,patch_json,updated_at) VALUES(?,?,?) ON CONFLICT(product_id) DO UPDATE SET patch_json=excluded.patch_json,updated_at=excluded.updated_at").bind(id,JSON.stringify(update),new Date().toISOString()).run();
+    return response({productId:id,patch:update});
+   }
+   const product=validCatalogueProduct({...added,...body},id);
+   await env.DB.prepare('UPDATE shop_custom_products SET product_json=?,updated_at=? WHERE id=?').bind(JSON.stringify(product),new Date().toISOString(),id).run();
+   return response({product});
+ }
+
+ if(p==='/api/admin/products'&&request.method==='GET'){
    const entries=await env.DB.prepare('SELECT product_id,patch_json,updated_at FROM product_overrides ORDER BY updated_at DESC LIMIT 250').all();
    return response({overrides:(entries.results||[]).map(row=>({productId:row.product_id,patch:JSON.parse(row.patch_json),updatedAt:row.updated_at})),note:'Only D1 product overrides are shown; base catalogue is stored in storefront JS.'});
  }

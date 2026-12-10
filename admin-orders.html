@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Printshubbs • Admin Dashboard</title><meta name="robots" content="noindex,nofollow">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/admin-dashboard.css"></head>
+<link rel="stylesheet" href="css/admin-dashboard.css"><link rel="stylesheet" href="css/admin-products.css"></head>
 <body><div class="shell">
 <aside class="sidebar" id="sidebar">
 <a href="/" class="brand" aria-label="Printshubbs home"><span class="mark">P</span><span>Print<span class="blue">shubbs</span><small>ADMIN WORKSPACE</small></span></a>
@@ -41,7 +41,25 @@
 <div id="orders-view" class="page-view" hidden><div class="heading-row"><div><h2 id="orders-title">Order management</h2><p>Find orders, download artwork, update production and shipment details.</p></div><span class="count-pill" id="orders-total">0 results</span></div>
 <div class="toolbar"><label class="searchbox"><span>⌕</span><input id="order-query" placeholder="Search order ID, customer or phone" autocomplete="off"></label><select id="status-filter" aria-label="Order status"><option value="">All statuses</option><option value="Pending">All pending</option><option value="Fulfilled">Shipped &amp; Delivered</option><option>Pending Review</option><option>Awaiting Payment</option><option>Confirmed</option><option>In Production</option><option>Shipped</option><option>Delivered</option><option>Cancelled</option></select><button id="orders-search" class="primary">Search</button></div><div id="order-table" class="panel table-panel"></div><div class="pagination"><button class="outline" id="prev-page">← Previous</button><span id="page-info">Page 1</span><button class="outline" id="next-page">Next →</button></div></div>
 <div id="customers-view" class="page-view" hidden><div class="heading-row"><div><h2>Ordering customers</h2><p>Customers who have placed requests, grouped by phone number.</p></div><span class="count-pill" id="customers-total">0 customers</span></div><div class="info">Registered accounts are not available yet. This list contains only people who submitted an order.</div><div class="toolbar"><label class="searchbox"><span>⌕</span><input id="customer-query" placeholder="Search customer or phone"></label><button id="customer-search" class="primary">Search</button></div><div class="panel table-panel" id="customers-table"></div><div class="pagination"><button class="outline" id="customers-prev">← Previous</button><span id="customers-page">Page 1</span><button class="outline" id="customers-next">Next →</button></div></div>
-<div id="products-view" class="page-view" hidden><div class="heading-row"><div><h2>Product settings</h2><p>Printing catalogue management status.</p></div></div><div class="info">The main product catalogue currently lives in the storefront's JavaScript. Enable or disable items in the storefront catalogue. Prices and other product details remain managed in website code.</div><div class="panel" id="products-table"></div></div>
+<div id="products-view" class="page-view" hidden>
+<div class="heading-row"><div><h2>Inventory & Product Management</h2><p>Add printing products, update prices, manage available stock and publish products.</p></div><button id="new-product" class="primary" type="button">＋ Add Product</button></div>
+<div class="info">Stock is tracked in <strong>printed units</strong>. Products with stock tracking turned off have no automatic stock limit. Order requests do not deduct stock; confirm and adjust inventory during fulfilment.</div>
+<div class="toolbar"><label class="searchbox"><span>⌕</span><input id="product-query" placeholder="Search name, category or SKU" autocomplete="off"></label><select id="product-status-filter"><option value="all">All products</option><option value="in">In stock</option><option value="out">Out of stock</option><option value="hidden">Unpublished</option></select><button id="product-search" class="outline" type="button">Filter</button></div>
+<section id="product-editor" class="panel" hidden>
+<div class="panel-heading"><h3 id="product-editor-title">Add Product</h3><button id="product-editor-close" type="button" class="outline">Close</button></div>
+<form id="product-form" class="product-form">
+<div class="product-field"><label for="product-id">SKU / Product ID</label><input required id="product-id" placeholder="custom-your-product-name" pattern="[a-z0-9-]+" maxlength="80"></div>
+<div class="product-field"><label for="product-name">Product name</label><input required id="product-name" maxlength="120" placeholder="Custom Polo T-Shirts"></div>
+<div class="product-field"><label for="product-category">Category</label><input required id="product-category" maxlength="60" pattern="[a-z0-9-]+" placeholder="clothing-apparel"></div>
+<div class="product-field"><label for="product-image">Image URL (HTTPS or existing asset path)</label><input id="product-image" placeholder="https://example.com/your-product.jpg"></div>
+<div class="product-field product-field-wide"><label for="product-description">Product description</label><textarea id="product-description" rows="3" maxlength="700" placeholder="Product details and specifications"></textarea></div>
+<div class="product-field product-field-wide"><label for="product-tiers">Pricing by quantity — one line per tier: quantity,price (₹)</label><textarea id="product-tiers" required rows="4" placeholder="100,250&#10;250,550&#10;500,950"></textarea><small>For example, 100,250 means 100 printed units cost ₹250. Up to 12 tiers.</small></div>
+<div class="product-field"><label><input id="product-published" type="checkbox" checked> Published / available</label></div>
+<div class="product-field"><label><input id="product-track-stock" type="checkbox"> Track stock quantity</label></div>
+<div class="product-field"><label for="product-stock">Available stock in printed units</label><input id="product-stock" type="number" min="0" max="10000000" step="1" placeholder="0" disabled></div>
+<div class="product-field product-field-wide"><button class="primary" id="product-save" type="submit">Save Product</button><p id="product-form-error" role="alert" class="error-text"></p></div>
+</form></section>
+<div class="panel table-panel" id="products-table"></div></div>
 </section>
 </main></div></div>
 <div id="drawer-backdrop" hidden></div><aside id="detail-drawer" aria-label="Order details" role="dialog" aria-modal="true" hidden><div class="drawer-top"><div><p class="eyebrow">ORDER DETAILS</p><h2 id="detail-id">Order</h2></div><button id="close-drawer" class="icon-button" aria-label="Close order">✕</button></div><div class="drawer-content" id="detail-content"></div><div class="drawer-actions"><button id="save-order" class="primary full">Save order changes</button></div></aside>

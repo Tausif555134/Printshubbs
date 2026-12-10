@@ -13,7 +13,9 @@ const schema = [
 "CREATE TABLE shop_customer_sessions(token_hash TEXT PRIMARY KEY,customer_id TEXT NOT NULL,expires_at TEXT NOT NULL,created_at TEXT NOT NULL)",
 "CREATE TABLE shop_order_notifications(id INTEGER PRIMARY KEY AUTOINCREMENT,order_id TEXT NOT NULL,event_type TEXT NOT NULL,payload_json TEXT NOT NULL,created_at TEXT NOT NULL,delivered_at TEXT)",
 "CREATE TABLE shop_admin_mfa(id INTEGER PRIMARY KEY CHECK(id=1),secret TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL)",
-"CREATE TABLE shop_admin_sessions(token_hash TEXT PRIMARY KEY,expires_at TEXT NOT NULL,created_at TEXT NOT NULL)"
+"CREATE TABLE shop_admin_sessions(token_hash TEXT PRIMARY KEY,expires_at TEXT NOT NULL,created_at TEXT NOT NULL)",
+"CREATE TABLE shop_custom_products(id TEXT PRIMARY KEY,product_json TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL)",
+"CREATE TABLE shop_inventory_reservations(order_id TEXT NOT NULL,product_id TEXT NOT NULL,quantity INTEGER NOT NULL,PRIMARY KEY(order_id,product_id))"
 ].join(';')+';';
 function environment() {
  const db=new DatabaseSync(':memory:');db.exec(schema);const objects=new Map();
@@ -99,3 +101,30 @@ test('administrator gets expiring session; MFA enrollment requires verified code
 
 test('change password revokes existing customer sessions',async()=>{const e=environment();const registered=await api(e,'/api/account/register','POST',{name:'Customer QA',email:'password@example.org',phone:'9123456789',password:'old-long-password-123'});assert.equal(registered.status,201);const auth={Authorization:'Bearer '+registered.body.token};const changed=await api(e,'/api/account/password','POST',{currentPassword:'old-long-password-123',newPassword:'new-long-password-123'},auth);assert.equal(changed.status,200);assert.equal((await api(e,'/api/account/me','GET',null,auth)).status,401);const login=await api(e,'/api/account/login','POST',{email:'password@example.org',password:'new-long-password-123'});assert.equal(login.status,200);});
 test('admin notification queue does not pretend events were delivered',async()=>{const e=environment(),auth={Authorization:'Bearer '+e.ADMIN_KEY};await api(e,'/api/orders','POST',order);const r=await api(e,'/api/admin/notifications','GET',null,auth);assert.equal(r.status,200);assert.equal(r.body.deliveryConfigured,false);assert.equal(r.body.notifications[0].deliveredAt,null);});
+
+test('admin can create custom product, edit price, manage stock, and unpublish',async()=>{
+ const e=environment(),auth={Authorization:'Bearer '+e.ADMIN_KEY},id='custom-foil-label';
+ const body={id,name:'Foil Labels',category:'stickers-labels',subtitle:'Custom foil labels',image:'https://example.org/labels.jpg',active:true,trackStock:true,stock:120,quantities:[{qty:50,price:450},{qty:100,price:800}]};
+ assert.equal((await api(e,'/api/admin/catalog','POST',body,auth)).status,201);
+ let data=await api(e,'/api/catalog');assert.equal(data.status,200);assert.equal(data.body.products.length,1);
+ assert.equal((await api(e,'/api/admin/catalog','POST',body,auth)).status,409); // duplicate
+ const update=await api(e,'/api/admin/catalog/'+id,'PATCH',{name:'Foil Labels Premium',stock:80,quantities:[{qty:50,price:550},{qty:100,price:999}]},auth);
+ assert.equal(update.status,200);assert.equal(update.body.product.stock,80);
+ const orderBody={...order,items:[{productId:id,quantity:100,totalPrice:1}],estimatedTotal:1};
+ const oversized=await api(e,'/api/orders','POST',orderBody);assert.equal(oversized.status,409);
+ const ok=await api(e,'/api/orders','POST',{...orderBody,items:[{productId:id,quantity:50,totalPrice:1}]});
+ assert.equal(ok.status,201);assert.equal(ok.body.referenceEstimate,550);
+ const hidden=await api(e,'/api/admin/catalog/'+id,'PATCH',{active:false},auth);assert.equal(hidden.status,200);
+ assert.equal((await api(e,'/api/orders','POST',{...orderBody,items:[{productId:id,quantity:50,totalPrice:550}]})).status,409);
+});
+test('legacy catalogue price and stock changes affect server reference',async()=>{
+ const e=environment(),auth={Authorization:'Bearer '+e.ADMIN_KEY};
+ const change=await api(e,'/api/admin/catalog/standard-visiting-cards','PATCH',{name:'Premium Updated Cards',active:true,trackStock:true,stock:100,quantities:[{qty:100,price:340}]},auth);
+ assert.equal(change.status,200);
+ const catalog=await api(e,'/api/catalog');assert.equal(catalog.body.overrides[0].patch.name,'Premium Updated Cards');
+ const quote=await api(e,'/api/orders','POST',{...order,estimatedTotal:1,items:[{productId:'standard-visiting-cards',quantity:100,totalPrice:1}]});
+ assert.equal(quote.status,201);assert.equal(quote.body.referenceEstimate,340);
+ assert.equal((await api(e,'/api/orders','POST',{...order,items:[{productId:'standard-visiting-cards',quantity:100,totalPrice:340},{productId:'standard-visiting-cards',quantity:100,totalPrice:340}],estimatedTotal:680})).status,409);
+ assert.equal((await api(e,'/api/admin/catalog/standard-visiting-cards','PATCH',{trackStock:true,stock:0},auth)).status,200);
+ assert.equal((await api(e,'/api/orders','POST',order)).status,409);
+});

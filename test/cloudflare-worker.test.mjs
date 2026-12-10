@@ -3,12 +3,15 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../cloudflare/worker.mjs';
 const schema = [
-"CREATE TABLE shop_orders(id TEXT PRIMARY KEY,phone TEXT,customer_json TEXT,items_json TEXT,total_estimate REAL,status TEXT,payment_status TEXT,courier TEXT DEFAULT '',tracking_number TEXT DEFAULT '',created_at TEXT,updated_at TEXT,upload_token_hash TEXT)",
+"CREATE TABLE shop_orders(id TEXT PRIMARY KEY,phone TEXT,customer_json TEXT,items_json TEXT,total_estimate REAL,status TEXT,payment_status TEXT,courier TEXT DEFAULT '',tracking_number TEXT DEFAULT '',created_at TEXT,updated_at TEXT,upload_token_hash TEXT,customer_id TEXT,approved_quote REAL,proof_status TEXT NOT NULL DEFAULT 'Awaiting Review',admin_note TEXT NOT NULL DEFAULT '')",
 "CREATE TABLE shop_order_events(id INTEGER PRIMARY KEY AUTOINCREMENT,order_id TEXT,status TEXT,created_at TEXT)",
 "CREATE TABLE shop_artwork(id TEXT PRIMARY KEY,order_id TEXT,object_key TEXT,filename TEXT,mime_type TEXT,bytes INT,created_at TEXT)",
 "CREATE TABLE shop_request_limits(key TEXT,bucket INTEGER,n INTEGER,PRIMARY KEY(key,bucket))",
 "CREATE TABLE shop_admin_audit(id INTEGER PRIMARY KEY AUTOINCREMENT,order_id TEXT,action TEXT,changes_json TEXT,created_at TEXT)",
-"CREATE TABLE product_overrides(product_id TEXT PRIMARY KEY,patch_json TEXT,updated_at TEXT)"
+"CREATE TABLE product_overrides(product_id TEXT PRIMARY KEY,patch_json TEXT,updated_at TEXT)",
+"CREATE TABLE shop_customers(id TEXT PRIMARY KEY,email TEXT UNIQUE NOT NULL,phone TEXT NOT NULL,name TEXT NOT NULL,password_salt TEXT NOT NULL,password_hash TEXT NOT NULL,created_at TEXT NOT NULL)",
+"CREATE TABLE shop_customer_sessions(token_hash TEXT PRIMARY KEY,customer_id TEXT NOT NULL,expires_at TEXT NOT NULL,created_at TEXT NOT NULL)",
+"CREATE TABLE shop_order_notifications(id INTEGER PRIMARY KEY AUTOINCREMENT,order_id TEXT NOT NULL,event_type TEXT NOT NULL,payload_json TEXT NOT NULL,created_at TEXT NOT NULL,delivered_at TEXT)"
 ].join(';')+';';
 function environment() {
  const db=new DatabaseSync(':memory:');db.exec(schema);const objects=new Map();
@@ -52,3 +55,27 @@ test('rejects invalid orders and admin status',async()=>{
 });
 
 test('rejects invalid file signature',async()=>{const e=environment();const orderResponse=await api(e,'/api/orders','POST',order);const {id,uploadToken}=orderResponse.body;const f=new FormData();f.set('file',new File(['fake image'], 'fake.png',{type:'image/png'}));assert.equal((await api(e,'/api/orders/'+id+'/artwork','POST',f,{Authorization:'Bearer '+uploadToken})).status,400);});
+
+test('registered customer signs in, links new order, and signs out',async()=>{
+ const e=environment(),created=await api(e,'/api/account/register','POST',{name:'Test Account',email:'test@example.org',phone:'9123456789',password:'long-safe-password-123'});
+ assert.equal(created.status,201);assert.ok(created.body.token);
+ const session=created.body.token,auth={Authorization:'Bearer '+session};
+ const own=await api(e,'/api/account/me','GET',null,auth);assert.equal(own.status,200);assert.equal(own.body.user.email,'test@example.org');
+ const buy=await api(e,'/api/orders','POST',order,auth);assert.equal(buy.status,201);
+ const history=await api(e,'/api/account/orders','GET',null,auth);assert.equal(history.status,200);assert.equal(history.body.orders[0].id,buy.body.id);
+ const duplicate=await api(e,'/api/account/register','POST',{name:'Test Account',email:'test@example.org',phone:'9123456789',password:'long-safe-password-123'});assert.equal(duplicate.status,409);
+ const login=await api(e,'/api/account/login','POST',{email:'test@example.org',password:'long-safe-password-123'});assert.equal(login.status,200);
+ const bad=await api(e,'/api/account/login','POST',{email:'test@example.org',password:'wrong-password-12'});assert.equal(bad.status,401);
+ const logout=await api(e,'/api/account/logout','POST',{},auth);assert.equal(logout.status,200);assert.equal((await api(e,'/api/account/me','GET',null,auth)).status,401);
+});
+test('admin approves quote and proof status without changing client estimate',async()=>{
+ const e=environment(),headers={Authorization:'Bearer '+e.ADMIN_KEY},created=await api(e,'/api/orders','POST',order);
+ const id=created.body.id;
+ const updated=await api(e,'/api/admin/orders/'+id,'PATCH',{status:'Confirmed',paymentStatus:'Unpaid',courier:'',trackingNumber:'',proofStatus:'Proof Sent',approvedQuote:580,adminNote:'Proof requested'},headers);
+ assert.equal(updated.status,200);assert.equal(updated.body.approvedQuote,580);
+ const tracked=await api(e,'/api/track','POST',{id,phone:customer.phone});
+ assert.equal(tracked.body.approvedQuote,580);assert.equal(tracked.body.proofStatus,'Proof Sent');
+ assert.equal((await api(e,'/api/admin/orders','GET',null,headers)).body.orders[0].estimatedTotal,236);
+ const invalid=await api(e,'/api/admin/orders/'+id,'PATCH',{status:'Confirmed',paymentStatus:'Unpaid',approvedQuote:-5,proofStatus:'Proof Sent'},headers);
+ assert.equal(invalid.status,400);
+});

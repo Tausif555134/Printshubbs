@@ -2,7 +2,7 @@
 const statuses = ['Pending Review','Awaiting Payment','Confirmed','In Production','Shipped','Delivered','Cancelled'];
 const payments = ['Unpaid','Paid','Refunded'];
 const allowedMime = new Set(['application/pdf','image/png','image/jpeg','image/webp']);
-const cors = {'Access-Control-Allow-Origin':'*','Access-Control-Allow-Methods':'GET,POST,PATCH,OPTIONS','Access-Control-Allow-Headers':'Content-Type,Authorization,X-Order-Phone','Access-Control-Max-Age':'600'};
+const globalCors = {'Access-Control-Allow-Origin':'null','Access-Control-Allow-Methods':'GET,POST,PATCH,OPTIONS','Access-Control-Allow-Headers':'Content-Type,Authorization,X-Order-Phone','Access-Control-Max-Age':'600'};
 function response(data, status=200) { return new Response(JSON.stringify(data),{status,headers:{...cors,'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}}); }
 function fail(message,status=400){return response({error:message},status);}
 function phone(x) {return String(x??'').replace(/\D/g,'').slice(-10);}
@@ -37,7 +37,15 @@ async function validMagic(file){
  return false;
 }
 
-async function fetchHandler(request,env){if(request.method==='OPTIONS')return new Response(null,{status:204,headers:cors});if(!env.DB||!env.ARTWORK)return fail('Storage not configured',503);const url=new URL(request.url),p=url.pathname;try{
+async function fetchHandler(request,env){
+const origin=request.headers.get('Origin');
+const allowedOrigins=new Set(['https://www.printhubbs.in','https://printhubbs.in','https://printshubbs.vercel.app','http://localhost:3000','http://127.0.0.1:3000']);
+const allowed=!origin||allowedOrigins.has(origin);
+const cors={...globalCors,...(origin&&allowed?{'Access-Control-Allow-Origin':origin,'Vary':'Origin'}:{})};
+const response=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{...cors,'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY'}});
+const fail=(message,status=400)=>response({error:message},status);
+if(!allowed)return fail('Origin not permitted',403);
+if(request.method==='OPTIONS')return new Response(null,{status:204,headers:cors});if(!env.DB||!env.ARTWORK)return fail('Storage not configured',503);const url=new URL(request.url),p=url.pathname;try{
 if(p==='/api/health'&&request.method==='GET')return response({ok:true,storage:'Cloudflare D1 and R2'});
 if(p==='/api/orders'&&request.method==='POST'){
  if(!await limit(request,env,'orders'))return fail('Too many orders. Try again later.',429);

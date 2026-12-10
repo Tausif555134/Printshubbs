@@ -174,6 +174,7 @@ class PrinthubbsApp {
 
   // --- ROUTING & VIEW CONTROLLER ---
   navigate(viewName, param = null, updateHash = true) {
+    if (viewName === 'admin') { window.location.href = 'admin-orders.html'; return; }
     this.currentView = viewName;
     window.scrollTo({ top: 0, behavior: 'smooth' });
 

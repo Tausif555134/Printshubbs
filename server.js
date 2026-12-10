@@ -1,56 +1,11 @@
-const http = require('http');
-const fs = require('fs');
-const path = require('path');
-
-const PORT = 3000;
-const BASE_DIR = __dirname;
-
-const MIME_TYPES = {
-  '.html': 'text/html; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.js': 'application/javascript; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.svg': 'image/svg+xml',
-  '.ico': 'image/x-icon'
-};
-
-const server = http.createServer((req, res) => {
-  let reqPath = decodeURI(req.url.split('?')[0]);
-  if (reqPath === '/') reqPath = '/index.html';
-
-  const filePath = path.join(BASE_DIR, reqPath);
-
-  // Security: prevent directory traversal
-  if (!filePath.startsWith(BASE_DIR)) {
-    res.writeHead(403, { 'Content-Type': 'text/plain' });
-    res.end('Forbidden');
-    return;
-  }
-
-  fs.stat(filePath, (err, stats) => {
-    if (err || !stats.isFile()) {
-      res.writeHead(404, { 'Content-Type': 'text/plain' });
-      res.end('Not Found');
-      return;
-    }
-
-    const ext = path.extname(filePath).toLowerCase();
-    const contentType = MIME_TYPES[ext] || 'application/octet-stream';
-
-    res.writeHead(200, {
-      'Content-Type': contentType,
-      'Content-Length': stats.size,
-      'Cache-Control': 'no-cache'
-    });
-
-    const stream = fs.createReadStream(filePath);
-    stream.pipe(res);
-  });
-});
-
-server.listen(PORT, () => {
-  console.log(`Printhubbs Server running at http://localhost:${PORT}/`);
-});
+'use strict';
+const http=require('node:http'),fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+const root=__dirname,dir=path.resolve(process.env.DATA_DIR||path.join(root,'.private-data')),db=path.join(dir,'orders.json'),key=process.env.PRINTSHUB_ADMIN_KEY||'';
+fs.mkdirSync(dir,{recursive:true,mode:0o700});if(!fs.existsSync(db))fs.writeFileSync(db,'[]',{mode:0o600});
+const read=()=>JSON.parse(fs.readFileSync(db,'utf8'));function save(data){const tmp=db+'.tmp';fs.writeFileSync(tmp,JSON.stringify(data),{mode:0o600});fs.renameSync(tmp,db);}
+function json(res,status,data){res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(data));}
+function auth(req){const a=Buffer.from(req.headers.authorization||''),b=Buffer.from('Bearer '+key);return key.length>=24&&a.length===b.length&&crypto.timingSafeEqual(a,b);}
+async function body(req){let n=0;const chunks=[];for await(const chunk of req){n+=chunk.length;if(n>300000)throw Error('Invalid request size');chunks.push(chunk);}return JSON.parse(Buffer.concat(chunks).toString());}
+function validate(b){const c=b.customer||{},customer={};for(const k of ['name','phone','address','city','state','pincode','gstin'])customer[k]=typeof c[k]==='string'?c[k].trim().slice(0,250):'';if(customer.name.length<2||!/^\+?[0-9 -]{10,18}$/.test(customer.phone)||customer.address.length<8||!customer.city||!customer.state||!/^\d{6}$/.test(customer.pincode))throw Error('Invalid customer details');if(!Array.isArray(b.items)||!b.items.length||b.items.length>30)throw Error('Invalid cart');const items=b.items.map(i=>{if(typeof i.productId!=='string'||!Number.isInteger(i.quantity)||i.quantity<1||i.quantity>100000)throw Error('Invalid item');return Object.fromEntries(['productId','title','quantity','matter','paperStock','finish','sides','size','color','totalPrice'].map(k=>[k,typeof i[k]==='string'?i[k].slice(0,3000):typeof i[k]==='number'?i[k]:null]));});if(!Number.isFinite(b.estimatedTotal)||b.estimatedTotal<=0||b.estimatedTotal>10000000)throw Error('Invalid estimate');return {customer,items,estimatedTotal:b.estimatedTotal,paymentStatus:'Unpaid',status:'Pending Review'};}
+const hits=new Map();const mime={'.html':'text/html; charset=utf-8','.js':'application/javascript','.css':'text/css','.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png','.svg':'image/svg+xml','.ico':'image/x-icon','.webp':'image/webp'};
+const server=http.createServer(async(req,res)=>{try{const p=decodeURIComponent(new URL(req.url,'http://localhost').pathname);if(p.startsWith('/api/')){const ip=req.socket.remoteAddress,now=Date.now();if(hits.size>2000)hits.clear();const recent=(hits.get(ip)||[]).filter(t=>t>now-60000);recent.push(now);hits.set(ip,recent);if(recent.length>40)return json(res,429,{error:'Try again later'});if(p==='/api/health'&&req.method==='GET')return json(res,200,{ok:true});if(p==='/api/orders'&&req.method==='POST'){const order={id:'PH-'+crypto.randomBytes(10).toString('hex'),createdAt:new Date().toISOString(),...validate(await body(req))};const data=read();data.unshift(order);save(data);return json(res,201,{id:order.id,status:order.status,paymentStatus:order.paymentStatus});}if(p.startsWith('/api/admin/')){if(!auth(req))return json(res,401,{error:'Unauthorized'});if(p==='/api/admin/orders'&&req.method==='GET')return json(res,200,{orders:read()});if(req.method==='PATCH'&&p.startsWith('/api/admin/orders/')){const b=await body(req),data=read(),o=data.find(x=>x.id===p.split('/').pop());if(!o)return json(res,404,{error:'Not found'});if(!['Pending Review','Awaiting Payment','Confirmed','In Production','Shipped','Delivered','Cancelled'].includes(b.status)||!['Unpaid','Paid','Refunded'].includes(b.paymentStatus))return json(res,400,{error:'Invalid status'});o.status=b.status;o.paymentStatus=b.paymentStatus;save(data);return json(res,200,{id:o.id,status:o.status});}}return json(res,404,{error:'Not found'});}if(!['GET','HEAD'].includes(req.method))return json(res,405,{error:'Method not allowed'});const file=path.resolve(root,'.'+(p==='/'?'/index.html':p)),rel=path.relative(root,file);if(rel.startsWith('..')||!(/^(assets|css|js)\//.test(rel)||['index.html','admin-orders.html','favicon.ico','favicon.png'].includes(rel))||file===dir||file.startsWith(dir+path.sep))return json(res,403,{error:'Forbidden'});if(!mime[path.extname(file)]||!fs.existsSync(file)||!fs.statSync(file).isFile())return json(res,404,{error:'Not found'});res.writeHead(200,{'Content-Type':mime[path.extname(file)],'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY'});if(req.method==='HEAD')return res.end();fs.createReadStream(file).pipe(res);}catch(e){if(!res.headersSent)json(res,e instanceof SyntaxError||e.message.startsWith('Invalid')?400:500,{error:e.message.startsWith('Invalid')?e.message:'Request failed'});else res.end();}});if(require.main===module)server.listen(Number(process.env.PORT||3000));module.exports={server,validate};

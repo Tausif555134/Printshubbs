@@ -15,3 +15,7 @@ Thumbs.db
 /scripts/
 /supabase/
 
+
+.private-data/
+.env
+.env.*

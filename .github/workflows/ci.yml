@@ -1,0 +1,25 @@
+name: Printshubbs security and order checks
+on:
+  push:
+    branches: [main, 'feat/**']
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check JavaScript syntax
+        run: |
+          node --check cloudflare/worker.mjs
+          node --check js/production-checkout.js
+          node --check js/admin-dashboard.js
+      - name: Run order integration tests
+        run: npm run test:cloudflare
+      - name: Run existing storefront tests
+        run: npm test

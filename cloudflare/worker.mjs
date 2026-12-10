@@ -8,24 +8,57 @@ function fail(message,status=400){return response({error:message},status);}
 function phone(x) {return String(x??'').replace(/\D/g,'').slice(-10);}
 function validCustomer(raw){let c={};for(const k of ['name','phone','address','city','state','pincode','gstin'])c[k]=typeof raw?.[k]==='string'?raw[k].trim().slice(0,250):'';if(c.name.length<2||phone(c.phone).length!==10||c.address.length<8||!c.city||!c.state||!/^\d{6}$/.test(c.pincode))throw Error('Invalid customer details');c.phone=phone(c.phone);return c;}
 function validItems(raw){if(!Array.isArray(raw)||raw.length<1||raw.length>30)throw Error('Invalid cart');return raw.map(item=>{if(typeof item.productId!=='string'||!item.productId||!Number.isInteger(item.quantity)||item.quantity<1||item.quantity>100000)throw Error('Invalid cart item');const out={};for(const k of ['productId','title','quantity','matter','paperStock','finish','sides','size','color','totalPrice']){const x=item[k];out[k]=typeof x==='string'?x.slice(0,3000):typeof x==='number'&&Number.isFinite(x)?x:null;}return out;});}
-async function readJson(request,limit=120000){const body=await request.text();if(body.length>limit)throw Error('Payload too large');try{return JSON.parse(body);}catch{throw Error('Invalid JSON');}}
+async function readJson(request,limit=120000){const reader=request.body?.getReader();if(!reader)throw Error('Invalid JSON');let size=0;const chunks=[];try{while(true){const {value,done}=await reader.read();if(done)break;size+=value.byteLength;if(size>limit){await reader.cancel();throw Error('Payload too large');}chunks.push(value);}}finally{reader.releaseLock();}const bytes=new Uint8Array(size);let i=0;for(const chunk of chunks){bytes.set(chunk,i);i+=chunk.length;}try{return JSON.parse(new TextDecoder().decode(bytes));}catch{throw Error('Invalid JSON');}}
 async function authorized(request,env){const key=env.ADMIN_KEY;if(!key||key.length<24)return false;const actual=request.headers.get('Authorization')||'';const expected='Bearer '+key;const a=new TextEncoder().encode(actual),b=new TextEncoder().encode(expected);if(a.length!==b.length)return false;let diff=0;for(let i=0;i<a.length;i++)diff|=a[i]^b[i];return diff===0;}
 async function events(db,id){const result=await db.prepare('SELECT status, created_at AS at FROM shop_order_events WHERE order_id=? ORDER BY id ASC').bind(id).all();return result.results||[];}
+
+async function digest(value){const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value));return [...new Uint8Array(bytes)].map(v=>v.toString(16).padStart(2,'0')).join('');}
+async function limit(request,env,route){
+ const ip=request.headers.get('CF-Connecting-IP')||'unknown',hash=await digest(ip),window=600000,bucket=Math.floor(Date.now()/window);
+ const max=route==='orders'?5:route==='track'?30:route==='upload'?12:route==='admin_denied'?10:120;
+ const key=route+':'+hash;
+ const result=await env.DB.prepare('INSERT INTO shop_request_limits(key,bucket,n) VALUES(?,?,1) ON CONFLICT(key,bucket) DO UPDATE SET n=n+1 RETURNING n').bind(key,bucket).first();
+ return Number(result?.n||0)<=max;
+}
+async function validateTurnstile(token,request,env){
+ if(!env.TURNSTILE_SECRET)return true;
+ if(typeof token!=='string'||!token)return false;
+ const form=new URLSearchParams({secret:env.TURNSTILE_SECRET,response:token,remoteip:request.headers.get('CF-Connecting-IP')||''});
+ const r=await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify',{method:'POST',body:form});const x=await r.json();
+ return x.success===true;
+}
+async function validMagic(file){
+ const b=new Uint8Array(await file.slice(0,16).arrayBuffer());
+ const head=[...b].map(v=>v.toString(16).padStart(2,'0')).join('');
+ if(file.type==='application/pdf')return head.startsWith('255044462d');
+ if(file.type==='image/png')return head.startsWith('89504e470d0a1a0a');
+ if(file.type==='image/jpeg')return head.startsWith('ffd8ff');
+ if(file.type==='image/webp')return head.startsWith('52494646')&&String.fromCharCode(...b.slice(8,12))==='WEBP';
+ return false;
+}
+
 async function fetchHandler(request,env){if(request.method==='OPTIONS')return new Response(null,{status:204,headers:cors});if(!env.DB||!env.ARTWORK)return fail('Storage not configured',503);const url=new URL(request.url),p=url.pathname;try{
 if(p==='/api/health'&&request.method==='GET')return response({ok:true,storage:'Cloudflare D1 and R2'});
 if(p==='/api/orders'&&request.method==='POST'){
- const body=await readJson(request),customer=validCustomer(body.customer),items=validItems(body.items),sum=Number(body.estimatedTotal);if(!Number.isFinite(sum)||sum<=0||sum>10000000)throw Error('Invalid estimate');
- const id='PH-'+crypto.randomUUID(),now=new Date().toISOString();
- await env.DB.batch([env.DB.prepare('INSERT INTO shop_orders(id,phone,customer_json,items_json,total_estimate,status,payment_status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)').bind(id,customer.phone,JSON.stringify(customer),JSON.stringify(items),sum,'Pending Review','Unpaid',now,now),env.DB.prepare('INSERT INTO shop_order_events(order_id,status,created_at) VALUES(?,?,?)').bind(id,'Pending Review',now)]);
- return response({id,status:'Pending Review',paymentStatus:'Unpaid'},201);
+ if(!await limit(request,env,'orders'))return fail('Too many orders. Try again later.',429);
+ const body=await readJson(request);if(!await validateTurnstile(body.turnstileToken,request,env))return fail('Bot verification failed',403);
+ const customer=validCustomer(body.customer),items=validItems(body.items),sum=Number(body.estimatedTotal);if(!Number.isFinite(sum)||sum<=0||sum>10000000)throw Error('Invalid estimate');
+ const id='PH-'+crypto.randomUUID(),now=new Date().toISOString(),uploadToken=crypto.randomUUID()+'.'+crypto.randomUUID(),uploadHash=await digest(uploadToken);
+ await env.DB.batch([env.DB.prepare('INSERT INTO shop_orders(id,phone,customer_json,items_json,total_estimate,status,payment_status,created_at,updated_at,upload_token_hash) VALUES(?,?,?,?,?,?,?,?,?,?)').bind(id,customer.phone,JSON.stringify(customer),JSON.stringify(items),sum,'Pending Review','Unpaid',now,now,uploadHash),env.DB.prepare('INSERT INTO shop_order_events(order_id,status,created_at) VALUES(?,?,?)').bind(id,'Pending Review',now)]);
+ return response({id,status:'Pending Review',paymentStatus:'Unpaid',uploadToken},201);
 }
 if(p==='/api/track'&&request.method==='POST'){
+ if(!await limit(request,env,'track'))return fail('Too many tracking requests',429);
  const body=await readJson(request,2000),id=String(body.id??'').trim(),num=phone(body.phone);if(!/^PH-[a-f0-9-]{36}$/.test(id)||num.length!==10)return fail('Order not found',404);
  const o=await env.DB.prepare('SELECT id,phone,status,payment_status,created_at,courier,tracking_number FROM shop_orders WHERE id=? AND phone=?').bind(id,num).first();if(!o)return fail('Order not found',404);
  return response({id:o.id,status:o.status,paymentStatus:o.payment_status,createdAt:o.created_at,courier:o.courier,trackingNumber:o.tracking_number,history:await events(env.DB,id)});
 }
 if(p.startsWith('/api/admin/')){
- if(!await authorized(request,env))return fail('Unauthorized',401);
+ if(!await authorized(request,env)){
+   if(!await limit(request,env,'admin_denied'))return fail('Too many login attempts',429);
+   return fail('Unauthorized',401);
+ }
+ if(!await limit(request,env,'admin'))return fail('Too many admin requests',429);
 
  if(p==='/api/admin/overview'&&request.method==='GET'){
    const [counts,customers,artwork,recent]=await Promise.all([
@@ -64,7 +97,9 @@ if(p.startsWith('/api/admin/')){
   const courier=String(body.courier||'').slice(0,100),trackingNumber=String(body.trackingNumber||'').slice(0,100);
   const o=await env.DB.prepare('SELECT status FROM shop_orders WHERE id=?').bind(id).first();if(!o)return fail('Not found',404);const now=new Date().toISOString();
   const cmds=[env.DB.prepare('UPDATE shop_orders SET status=?,payment_status=?,courier=?,tracking_number=?,updated_at=? WHERE id=?').bind(body.status,body.paymentStatus,courier,trackingNumber,now,id)];
-  if(o.status!==body.status)cmds.push(env.DB.prepare('INSERT INTO shop_order_events(order_id,status,created_at) VALUES(?,?,?)').bind(id,body.status,now));await env.DB.batch(cmds);
+  if(o.status!==body.status)cmds.push(env.DB.prepare('INSERT INTO shop_order_events(order_id,status,created_at) VALUES(?,?,?)').bind(id,body.status,now));
+  cmds.push(env.DB.prepare('INSERT INTO shop_admin_audit(order_id,action,changes_json,created_at) VALUES(?,?,?,?)').bind(id,'fulfilment_update',JSON.stringify({status:body.status,paymentStatus:body.paymentStatus,courier,trackingNumber}),now));
+  await env.DB.batch(cmds);
   return response({id,status:body.status,paymentStatus:body.paymentStatus});
  }
  const files=p.match(/^\/api\/admin\/orders\/(PH-[a-f0-9-]{36})\/artwork$/);
@@ -80,12 +115,13 @@ if(p.startsWith('/api/admin/')){
 }
 const upload=p.match(/^\/api\/orders\/(PH-[a-f0-9-]{36})\/artwork$/);
 if(upload&&request.method==='POST'){
- const id=upload[1],num=phone(request.headers.get('X-Order-Phone'));if(num.length!==10)return fail('Invalid order details',403);
- const o=await env.DB.prepare('SELECT id FROM shop_orders WHERE id=? AND phone=?').bind(id,num).first();if(!o)return fail('Invalid order details',403);
+ if(!await limit(request,env,'upload'))return fail('Too many uploads',429);
+ const id=upload[1],token=(request.headers.get('Authorization')||'').replace(/^Bearer /,'');if(token.length<60)return fail('Invalid upload authorization',403);
+ const o=await env.DB.prepare('SELECT id FROM shop_orders WHERE id=? AND upload_token_hash=?').bind(id,await digest(token)).first();if(!o)return fail('Invalid upload authorization',403);
  const length=Number(request.headers.get('Content-Length')||0);if(length>10*1024*1024+1024)return fail('File too large',413);
  const count=await env.DB.prepare('SELECT COUNT(*) AS n FROM shop_artwork WHERE order_id=?').bind(id).first();if(Number(count?.n||0)>=10)return fail('Maximum 10 files per order',429);
  const form=await request.formData();const file=form.get('file');if(!(file instanceof File))return fail('File required');if(file.size<1||file.size>10*1024*1024)return fail('File must be under 10 MB',413);
- if(!allowedMime.has(file.type))return fail('Unsupported file type');const filename=file.name.slice(0,180).replace(/[\x00-\x1f]/g,'_');
+ if(!allowedMime.has(file.type)||!await validMagic(file))return fail('Unsupported or invalid file content');const filename=file.name.slice(0,180).replace(/[\x00-\x1f]/g,'_');
  const fid=crypto.randomUUID(),objectKey=['orders',id,fid].join('/');
  await env.ARTWORK.put(objectKey,file.stream(),{httpMetadata:{contentType:'application/octet-stream'},customMetadata:{filename}});
  try{await env.DB.prepare('INSERT INTO shop_artwork(id,order_id,object_key,filename,mime_type,bytes,created_at) VALUES(?,?,?,?,?,?,?)').bind(fid,id,objectKey,filename,file.type,file.size,new Date().toISOString()).run();}catch(e){await env.ARTWORK.delete(objectKey);throw e;}

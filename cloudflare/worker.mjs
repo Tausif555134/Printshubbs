@@ -49,6 +49,16 @@ async function customerSession(request,env){const token=bearer(request);if(!/^[a
 async function createSession(env,id){const token=hex(crypto.getRandomValues(new Uint8Array(32))),now=new Date(),expiry=new Date(now.getTime()+12*60*60*1000).toISOString();await env.DB.prepare("INSERT INTO shop_customer_sessions(token_hash,customer_id,expires_at,created_at) VALUES(?,?,?,?)").bind(await digest(token),id,expiry,now.toISOString()).run();return {token,expiresAt:expiry};}
 function safeUser(user){return {id:user.id,email:user.email,name:user.name,phone:user.phone};}
 
+
+const b32Alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+function toBase32(bytes){let bits=0,val=0,out='';for(const byte of bytes){val=(val<<8)|byte;bits+=8;while(bits>=5){out+=b32Alphabet[(val>>>(bits-5))&31];bits-=5;}}if(bits)out+=b32Alphabet[(val<<(5-bits))&31];return out;}
+function fromBase32(value){let bits=0,val=0,output=[];for(const char of value){const v=b32Alphabet.indexOf(char);if(v<0)throw Error('Invalid MFA secret');val=(val<<5)|v;bits+=5;if(bits>=8){output.push((val>>>(bits-8))&255);bits-=8;}}return new Uint8Array(output);}
+async function totp(secret,counter){const bytes=new Uint8Array(8);let n=BigInt(counter);for(let i=7;i>=0;i--){bytes[i]=Number(n&255n);n>>=8n;}const key=await crypto.subtle.importKey('raw',fromBase32(secret),{name:'HMAC',hash:'SHA-1'},false,['sign']);const digestBytes=new Uint8Array(await crypto.subtle.sign('HMAC',key,bytes));const offset=digestBytes[digestBytes.length-1]&15;const value=((digestBytes[offset]&127)<<24)|((digestBytes[offset+1]&255)<<16)|((digestBytes[offset+2]&255)<<8)|(digestBytes[offset+3]&255);return String(value%1000000).padStart(6,'0');}
+async function validOtp(secret,code){if(!/^\d{6}$/.test(String(code??'')))return false;const time=Math.floor(Date.now()/30000);for(const drift of [-1,0,1])if(sameString(await totp(secret,time+drift),String(code)))return true;return false;}
+async function adminMfa(env){return env.DB.prepare('SELECT secret,enabled FROM shop_admin_mfa WHERE id=1').first();}
+async function adminAuthenticated(request,env){const token=bearer(request);if(/^[a-f0-9]{64}$/.test(token)){const current=await env.DB.prepare('SELECT token_hash FROM shop_admin_sessions WHERE token_hash=? AND expires_at>?').bind(await digest(token),new Date().toISOString()).first();if(current)return true;}const mfa=await adminMfa(env);return !mfa?.enabled&&await authorized(request,env);}
+async function adminLogin(request,env,response,fail){if(!await limit(request,env,'admin_denied'))return fail('Too many login attempts',429);if(!await authorized(request,env))return fail('Invalid credentials',401);const b=await readJson(request,1000),mfa=await adminMfa(env);if(mfa?.enabled&&!await validOtp(mfa.secret,b.otp))return fail('Invalid verification code',401);const token=hex(crypto.getRandomValues(new Uint8Array(32))),now=new Date().toISOString(),expiresAt=new Date(Date.now()+8*60*60*1000).toISOString();await env.DB.prepare('INSERT INTO shop_admin_sessions(token_hash,expires_at,created_at) VALUES(?,?,?)').bind(await digest(token),expiresAt,now).run();return response({token,expiresAt,mfaEnabled:!!mfa?.enabled});}
+
 async function fetchHandler(request,env){
 const origin=request.headers.get('Origin');
 const allowedOrigins=new Set(['https://www.printhubbs.in','https://printhubbs.in','https://printshubbs.vercel.app','http://localhost:3000','http://127.0.0.1:3000']);
@@ -114,8 +124,34 @@ if(p==='/api/track'&&request.method==='POST'){
  const o=await env.DB.prepare('SELECT id,phone,status,payment_status,created_at,courier,tracking_number,proof_status,approved_quote FROM shop_orders WHERE id=? AND phone=?').bind(id,num).first();if(!o)return fail('Order not found',404);
  return response({id:o.id,status:o.status,paymentStatus:o.payment_status,createdAt:o.created_at,courier:o.courier,trackingNumber:o.tracking_number,proofStatus:o.proof_status,approvedQuote:o.approved_quote,history:await events(env.DB,id)});
 }
+
+if(p==='/api/admin/session'&&request.method==='POST')return adminLogin(request,env,response,fail);
+if(p==='/api/admin/logout'&&request.method==='POST'){
+ const token=bearer(request);if(/^[a-f0-9]{64}$/.test(token))await env.DB.prepare('DELETE FROM shop_admin_sessions WHERE token_hash=?').bind(await digest(token)).run();return response({ok:true});
+}
+if(p==='/api/admin/mfa/setup'&&request.method==='POST'){
+ if(!await adminAuthenticated(request,env))return fail('Unauthorized',401);
+ const mfa=await adminMfa(env);if(mfa?.enabled)return fail('MFA already enabled',409);
+ const secret=toBase32(crypto.getRandomValues(new Uint8Array(20))),now=new Date().toISOString();
+ await env.DB.prepare("INSERT INTO shop_admin_mfa(id,secret,enabled,created_at) VALUES(1,?,0,?) ON CONFLICT(id) DO UPDATE SET secret=excluded.secret,enabled=0,created_at=excluded.created_at").bind(secret,now).run();
+ return response({secret,otpauth:'otpauth://totp/Printshubbs:Administrator?secret='+secret+'&issuer=Printshubbs&algorithm=SHA1&digits=6&period=30'});
+}
+if(p==='/api/admin/mfa/enable'&&request.method==='POST'){
+ if(!await adminAuthenticated(request,env))return fail('Unauthorized',401);
+ if(!await limit(request,env,'admin_denied'))return fail('Too many verification attempts',429);
+ const b=await readJson(request,1000),mfa=await adminMfa(env);
+ if(!mfa||mfa.enabled)return fail('MFA setup not available',409);
+ if(!await validOtp(mfa.secret,b.otp))return fail('Invalid verification code',401);
+ await env.DB.batch([env.DB.prepare('UPDATE shop_admin_mfa SET enabled=1 WHERE id=1'),env.DB.prepare('DELETE FROM shop_admin_sessions')]);
+ return response({enabled:true,reloginRequired:true});
+}
+if(p==='/api/admin/mfa/status'&&request.method==='GET'){
+ if(!await adminAuthenticated(request,env))return fail('Unauthorized',401);
+ const mfa=await adminMfa(env);return response({enabled:!!mfa?.enabled});
+}
+
 if(p.startsWith('/api/admin/')){
- if(!await authorized(request,env)){
+ if(!await adminAuthenticated(request,env)){
    if(!await limit(request,env,'admin_denied'))return fail('Too many login attempts',429);
    return fail('Unauthorized',401);
  }

@@ -26,9 +26,37 @@ if(p==='/api/track'&&request.method==='POST'){
 }
 if(p.startsWith('/api/admin/')){
  if(!await authorized(request,env))return fail('Unauthorized',401);
+
+ if(p==='/api/admin/overview'&&request.method==='GET'){
+   const [counts,customers,artwork,recent]=await Promise.all([
+     env.DB.prepare("SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN status IN ('Pending Review','Awaiting Payment') THEN 1 ELSE 0 END),0) AS pending, COALESCE(SUM(CASE WHEN status='In Production' THEN 1 ELSE 0 END),0) AS production, COALESCE(SUM(CASE WHEN status='Shipped' THEN 1 ELSE 0 END),0) AS shipped, COALESCE(SUM(CASE WHEN status='Delivered' THEN 1 ELSE 0 END),0) AS delivered, COALESCE(SUM(CASE WHEN status='Cancelled' THEN 1 ELSE 0 END),0) AS cancelled, COALESCE(SUM(CASE WHEN status='Confirmed' THEN 1 ELSE 0 END),0) AS confirmed, COALESCE(SUM(total_estimate),0) AS estimated_order_value FROM shop_orders").first(),
+     env.DB.prepare("SELECT COUNT(DISTINCT phone) AS count FROM shop_orders").first(),
+     env.DB.prepare("SELECT COUNT(*) AS count FROM shop_artwork").first(),
+     env.DB.prepare("SELECT substr(created_at,1,10) AS day,COUNT(*) AS count FROM shop_orders WHERE created_at >= datetime('now','-30 days') GROUP BY substr(created_at,1,10) ORDER BY day ASC").all()
+   ]);
+   return response({total:Number(counts.total),pending:Number(counts.pending),production:Number(counts.production),shipped:Number(counts.shipped),delivered:Number(counts.delivered),cancelled:Number(counts.cancelled),confirmed:Number(counts.confirmed),estimatedOrderValue:Number(counts.estimated_order_value),orderingCustomers:Number(customers.count),artworkCount:Number(artwork.count),last30Days:recent.results||[],registeredUsersSupported:false});
+ }
+ if(p==='/api/admin/customers'&&request.method==='GET'){
+   const page=Math.max(1,Math.min(100000,Number(url.searchParams.get('page'))||1)),query=(url.searchParams.get('q')||'').trim().slice(0,80);
+   const where=query?"WHERE phone LIKE ? OR customer_json LIKE ?":"";
+   const params=query?['%'+query+'%','%'+query+'%']:[];
+   const sql="SELECT phone,COUNT(*) AS total_orders,MAX(created_at) AS last_order,COALESCE(SUM(total_estimate),0) AS estimated_total, (SELECT customer_json FROM shop_orders AS latest WHERE latest.phone=shop_orders.phone ORDER BY latest.created_at DESC LIMIT 1) AS customer_json FROM shop_orders "+where+" GROUP BY phone ORDER BY last_order DESC LIMIT 50 OFFSET ?";
+   const result=await env.DB.prepare(sql).bind(...params,(page-1)*50).all();
+   const count=await env.DB.prepare("SELECT COUNT(DISTINCT phone) AS count FROM shop_orders "+where).bind(...params).first();
+   return response({customers:(result.results||[]).map(x=>({phone:x.phone,customer:JSON.parse(x.customer_json),totalOrders:Number(x.total_orders),estimatedTotal:Number(x.estimated_total),lastOrder:x.last_order})),total:Number(count.count),page,source:'ordering_customers_only'});
+ }
+ if(p==='/api/admin/products'&&request.method==='GET'){
+   const entries=await env.DB.prepare('SELECT product_id,patch_json,updated_at FROM product_overrides ORDER BY updated_at DESC LIMIT 250').all();
+   return response({overrides:(entries.results||[]).map(row=>({productId:row.product_id,patch:JSON.parse(row.patch_json),updatedAt:row.updated_at})),note:'Only D1 product overrides are shown; base catalogue is stored in storefront JS.'});
+ }
  if(p==='/api/admin/orders'&&request.method==='GET'){
-   const page=Math.max(1,Math.min(100000,Number(url.searchParams.get('page'))||1));const q=await env.DB.prepare('SELECT * FROM shop_orders ORDER BY created_at DESC LIMIT 50 OFFSET ?').bind((page-1)*50).all();
-   return response({orders:(q.results||[]).map(o=>({id:o.id,customer:JSON.parse(o.customer_json),items:JSON.parse(o.items_json),estimatedTotal:o.total_estimate,status:o.status,paymentStatus:o.payment_status,courier:o.courier,trackingNumber:o.tracking_number,createdAt:o.created_at})),page});
+   const page=Math.max(1,Math.min(100000,Number(url.searchParams.get('page'))||1)),status=(url.searchParams.get('status')||'').trim(),search=(url.searchParams.get('q')||'').trim().slice(0,80);
+   if(status&&!statuses.includes(status)&&!['Pending','Fulfilled'].includes(status))return fail('Invalid status');
+   const terms=[],params=[];if(status==='Pending'){terms.push("status IN ('Pending Review','Awaiting Payment')");}else if(status==='Fulfilled'){terms.push("status IN ('Shipped','Delivered')");}else if(status){terms.push('status=?');params.push(status);}if(search){terms.push('(id LIKE ? OR phone LIKE ? OR customer_json LIKE ?)');params.push('%'+search+'%','%'+search+'%','%'+search+'%');}
+   const where=terms.length?' WHERE '+terms.join(' AND '):'';
+   const q=await env.DB.prepare('SELECT * FROM shop_orders'+where+' ORDER BY created_at DESC LIMIT 50 OFFSET ?').bind(...params,(page-1)*50).all();
+   const total=(await env.DB.prepare('SELECT COUNT(*) AS count FROM shop_orders'+where).bind(...params).first()).count;
+   return response({orders:(q.results||[]).map(o=>({id:o.id,customer:JSON.parse(o.customer_json),items:JSON.parse(o.items_json),estimatedTotal:o.total_estimate,status:o.status,paymentStatus:o.payment_status,courier:o.courier,trackingNumber:o.tracking_number,createdAt:o.created_at})),page,total:Number(total),pages:Math.ceil(Number(total)/50)});
  }
  const match=p.match(/^\/api\/admin\/orders\/(PH-[a-f0-9-]{36})$/);
  if(match&&request.method==='PATCH'){

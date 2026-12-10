@@ -1,0 +1,2 @@
+## Order request foundation
+Run npm start on a single Node server with HTTPS and persistent DATA_DIR outside the public root. Set PRINTSHUB_ADMIN_KEY to a random secret of at least 24 characters. Open /admin-orders.html. This is a manual quote workflow, not online payment. Prices are unverified estimates. Artwork binaries, customer tracking, real payment integration, database migration, browser QA and removal of legacy demo admin are outstanding. Do not launch commercially until verified.

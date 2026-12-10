@@ -345,26 +345,26 @@ class CartAndCheckoutEngine {
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label class="block text-xs font-semibold text-[#595959] mb-1">Full Name *</label>
-              <input type="text" id="co-name" required value="Arjun Sharma" class="w-full input-atelier px-3 text-xs" />
+              <input type="text" id="co-name" required value="" class="w-full input-atelier px-3 text-xs" />
             </div>
             <div>
               <label class="block text-xs font-semibold text-[#595959] mb-1">Mobile Number (For Delivery SMS) *</label>
-              <input type="tel" id="co-phone" required value="9820012345" class="w-full input-atelier px-3 text-xs" />
+              <input type="tel" id="co-phone" required value="" class="w-full input-atelier px-3 text-xs" />
             </div>
           </div>
           <div>
             <label class="block text-xs font-semibold text-[#595959] mb-1">Street Address / Suite / Building *</label>
-            <input type="text" id="co-address" required value="Tower 4, Floor 8, BKC Commercial Complex" class="w-full input-atelier px-3 text-xs" />
+            <input type="text" id="co-address" required value="" class="w-full input-atelier px-3 text-xs" />
           </div>
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label class="block text-xs font-semibold text-[#595959] mb-1">City *</label>
-              <input type="text" id="co-city" required value="Mumbai" class="w-full input-atelier px-3 text-xs" />
+              <input type="text" id="co-city" required value="" class="w-full input-atelier px-3 text-xs" />
             </div>
             <div>
               <label class="block text-xs font-semibold text-[#595959] mb-1">State *</label>
               <select id="co-state" class="w-full input-atelier px-3 text-xs">
-                <option value="Maharashtra" selected>Maharashtra</option>
+                <option value="" selected disabled>Select state</option><option value="Bihar">Bihar</option><option value="Jharkhand">Jharkhand</option><option value="Uttar Pradesh">Uttar Pradesh</option><option value="Maharashtra">Maharashtra</option>
                 <option value="Karnataka">Karnataka</option>
                 <option value="West Bengal">West Bengal</option>
                 <option value="Delhi">Delhi NCR</option>

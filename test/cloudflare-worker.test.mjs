@@ -11,7 +11,9 @@ const schema = [
 "CREATE TABLE product_overrides(product_id TEXT PRIMARY KEY,patch_json TEXT,updated_at TEXT)",
 "CREATE TABLE shop_customers(id TEXT PRIMARY KEY,email TEXT UNIQUE NOT NULL,phone TEXT NOT NULL,name TEXT NOT NULL,password_salt TEXT NOT NULL,password_hash TEXT NOT NULL,created_at TEXT NOT NULL)",
 "CREATE TABLE shop_customer_sessions(token_hash TEXT PRIMARY KEY,customer_id TEXT NOT NULL,expires_at TEXT NOT NULL,created_at TEXT NOT NULL)",
-"CREATE TABLE shop_order_notifications(id INTEGER PRIMARY KEY AUTOINCREMENT,order_id TEXT NOT NULL,event_type TEXT NOT NULL,payload_json TEXT NOT NULL,created_at TEXT NOT NULL,delivered_at TEXT)"
+"CREATE TABLE shop_order_notifications(id INTEGER PRIMARY KEY AUTOINCREMENT,order_id TEXT NOT NULL,event_type TEXT NOT NULL,payload_json TEXT NOT NULL,created_at TEXT NOT NULL,delivered_at TEXT)",
+"CREATE TABLE shop_admin_mfa(id INTEGER PRIMARY KEY CHECK(id=1),secret TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL)",
+"CREATE TABLE shop_admin_sessions(token_hash TEXT PRIMARY KEY,expires_at TEXT NOT NULL,created_at TEXT NOT NULL)"
 ].join(';')+';';
 function environment() {
  const db=new DatabaseSync(':memory:');db.exec(schema);const objects=new Map();
@@ -83,3 +85,14 @@ test('admin approves quote and proof status without changing client estimate',as
 });
 
 test('reference estimate cannot be changed by browser-submitted price',async()=>{const e=environment();const altered=await api(e,'/api/orders','POST',{...order,estimatedTotal:1,items:[{productId:'standard-visiting-cards',quantity:100,totalPrice:1}]});assert.equal(altered.status,201);assert.equal(altered.body.referenceEstimate,200);const row=(await api(e,'/api/admin/orders','GET',null,{Authorization:'Bearer '+e.ADMIN_KEY})).body.orders[0];assert.equal(row.estimatedTotal,1);assert.equal(row.referenceEstimate,200);});
+
+test('administrator gets expiring session; MFA enrollment requires verified code',async()=>{
+ const e=environment(),key={Authorization:'Bearer '+e.ADMIN_KEY};
+ const bad=await api(e,'/api/admin/session','POST',{}, {Authorization:'Bearer wrong'});assert.equal(bad.status,401);
+ const login=await api(e,'/api/admin/session','POST',{},key);assert.equal(login.status,200);assert.match(login.body.token,/^[a-f0-9]{64}$/);
+ const auth={Authorization:'Bearer '+login.body.token};assert.equal((await api(e,'/api/admin/overview','GET',null,auth)).status,200);
+ const setup=await api(e,'/api/admin/mfa/setup','POST',{},auth);assert.equal(setup.status,200);assert.match(setup.body.secret,/^[A-Z2-7]{32}$/);
+ assert.equal((await api(e,'/api/admin/mfa/enable','POST',{otp:'000000'},auth)).status,401);
+ const out=await api(e,'/api/admin/logout','POST',{},auth);assert.equal(out.status,200);
+ assert.equal((await api(e,'/api/admin/overview','GET',null,auth)).status,401);
+});

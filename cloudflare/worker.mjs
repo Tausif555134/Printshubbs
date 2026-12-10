@@ -100,6 +100,17 @@ if(p==='/api/account/orders'&&request.method==='GET'){
  const rows=await env.DB.prepare("SELECT id,status,proof_status,payment_status,created_at,total_estimate,reference_estimate,approved_quote,courier,tracking_number FROM shop_orders WHERE customer_id=? ORDER BY created_at DESC LIMIT 50").bind(user.id).all();
  return response({orders:(rows.results||[]).map(o=>({id:o.id,status:o.status,proofStatus:o.proof_status,paymentStatus:o.payment_status,createdAt:o.created_at,estimatedTotal:o.total_estimate,referenceEstimate:o.reference_estimate,approvedQuote:o.approved_quote,courier:o.courier,trackingNumber:o.tracking_number}))});
 }
+if(p==='/api/account/password'&&request.method==='POST'){
+ if(!await limit(request,env,'account'))return fail('Too many password changes',429);
+ const user=await customerSession(request,env);if(!user)return fail('Unauthorized',401);
+ const body=await readJson(request,1500),current=String(body.currentPassword||''),next=String(body.newPassword||'');
+ if(next.length<12||next.length>128||current.length>128)return fail('New password must contain 12–128 characters');
+ const record=await env.DB.prepare('SELECT password_salt,password_hash FROM shop_customers WHERE id=?').bind(user.id).first();
+ if(!record||!sameString(await hashPassword(current,record.password_salt),record.password_hash))return fail('Current password incorrect',401);
+ const salt=hex(crypto.getRandomValues(new Uint8Array(16))),hash=await hashPassword(next,salt),now=new Date().toISOString();
+ await env.DB.batch([env.DB.prepare('UPDATE shop_customers SET password_salt=?,password_hash=? WHERE id=?').bind(salt,hash,user.id),env.DB.prepare('DELETE FROM shop_customer_sessions WHERE customer_id=?').bind(user.id)]);
+ const session=await createSession(env,user.id);return response({ok:true,...session});
+}
 if(p==='/api/account/logout'&&request.method==='POST'){
  const token=bearer(request);if(/^[a-f0-9]{64}$/.test(token))await env.DB.prepare('DELETE FROM shop_customer_sessions WHERE token_hash=?').bind(await digest(token)).run();return response({ok:true});
 }
@@ -157,6 +168,10 @@ if(p.startsWith('/api/admin/')){
  }
  if(!await limit(request,env,'admin'))return fail('Too many admin requests',429);
 
+ if(p==='/api/admin/notifications'&&request.method==='GET'){
+   const q=await env.DB.prepare("SELECT id,order_id,event_type,payload_json,created_at,delivered_at FROM shop_order_notifications ORDER BY created_at DESC LIMIT 100").all();
+   return response({notifications:(q.results||[]).map(x=>({id:x.id,orderId:x.order_id,eventType:x.event_type,details:JSON.parse(x.payload_json),createdAt:x.created_at,deliveredAt:x.delivered_at})),deliveryConfigured:false});
+ }
  if(p==='/api/admin/overview'&&request.method==='GET'){
    const [counts,customers,artwork,recent]=await Promise.all([
      env.DB.prepare("SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN status IN ('Pending Review','Awaiting Payment') THEN 1 ELSE 0 END),0) AS pending, COALESCE(SUM(CASE WHEN status='In Production' THEN 1 ELSE 0 END),0) AS production, COALESCE(SUM(CASE WHEN status='Shipped' THEN 1 ELSE 0 END),0) AS shipped, COALESCE(SUM(CASE WHEN status='Delivered' THEN 1 ELSE 0 END),0) AS delivered, COALESCE(SUM(CASE WHEN status='Cancelled' THEN 1 ELSE 0 END),0) AS cancelled, COALESCE(SUM(CASE WHEN status='Confirmed' THEN 1 ELSE 0 END),0) AS confirmed, COALESCE(SUM(total_estimate),0) AS estimated_order_value FROM shop_orders").first(),

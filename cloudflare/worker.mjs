@@ -3,7 +3,7 @@ const statuses = ['Pending Review','Awaiting Payment','Confirmed','In Production
 const payments = ['Unpaid','Paid','Refunded'];
 const allowedMime = new Set(['application/pdf','image/png','image/jpeg','image/webp']);
 const globalCors = {'Access-Control-Allow-Origin':'null','Access-Control-Allow-Methods':'GET,POST,PATCH,OPTIONS','Access-Control-Allow-Headers':'Content-Type,Authorization,X-Order-Phone','Access-Control-Max-Age':'600'};
-function response(data, status=200) { return new Response(JSON.stringify(data),{status,headers:{...cors,'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}}); }
+function response(data, status=200) { return new Response(JSON.stringify(data),{status,headers:{...globalCors,'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}}); }
 function fail(message,status=400){return response({error:message},status);}
 function phone(x) {return String(x??'').replace(/\D/g,'').slice(-10);}
 function validCustomer(raw){let c={};for(const k of ['name','phone','address','city','state','pincode','gstin'])c[k]=typeof raw?.[k]==='string'?raw[k].trim().slice(0,250):'';if(c.name.length<2||phone(c.phone).length!==10||c.address.length<8||!c.city||!c.state||!/^\d{6}$/.test(c.pincode))throw Error('Invalid customer details');c.phone=phone(c.phone);return c;}

@@ -1,0 +1,114 @@
+/* Screenshot-matched first fold: based on user's 1600×685 reference. */
+:root{--ref-ink:#12223b;--ref-blue:#0879e7;--ref-pink:#ff0755}
+body{font-family:Inter,Arial,sans-serif}
+.ph-top{height:32px;min-height:32px;padding:0 3%;background:#10213b;color:#fff;gap:16px;align-items:center;justify-content:space-between;font-size:11px;line-height:1;letter-spacing:0;font-weight:700;box-sizing:border-box;overflow:hidden}
+.ph-top span{flex-shrink:0}
+.ph-top .ph-highlight{color:#d0def5;font-weight:750}
+.ph-header{top:auto!important;position:relative!important;border-bottom:0!important;box-shadow:none!important;background:#fff}
+.ph-header>div{height:76px;min-height:76px;max-width:none;padding:7px 3.8%;gap:clamp(18px,4.6vw,74px);flex-wrap:nowrap}
+.ph-header a[aria-label="Printhubbs Home"]{width:280px;max-width:22%;min-width:180px;flex-shrink:0}
+.ph-header a[aria-label="Printhubbs Home"] img{height:auto!important;max-height:56px!important;width:100%!important;max-width:275px!important;object-fit:contain}
+.ph-header>div>div:has(#global-search-input){flex:1 1 560px;max-width:640px!important;min-width:150px;margin:0}
+.ph-header #global-search-input{height:43px;min-height:43px;padding-left:16px;border:1px solid #cbdff4;border-radius:11px;background:#f6faff;box-shadow:none!important;font-size:12px}
+.ph-header button[aria-label="Execute search"]{height:43px;width:52px;right:0;border-radius:0 10px 10px 0;background:#0879df;color:#fff;top:0;transform:none}
+.ph-header nav[aria-label="Customer quick actions"]{display:flex;align-items:center;gap:28px;flex-shrink:0;margin-left:auto}
+.ph-header nav[aria-label="Customer quick actions"]>a{font-size:11px;color:#142740}
+.ph-header nav[aria-label="Customer quick actions"] svg{width:24px;height:24px;color:#172a47}
+.ph-header nav[aria-label="Customer quick actions"]>a:nth-of-type(1),.ph-header nav[aria-label="Customer quick actions"]>a:nth-of-type(2),.ph-header nav[aria-label="Customer quick actions"]>a:nth-of-type(4){display:none!important}
+.ph-header nav[aria-label="Customer quick actions"] .ph-quote{height:42px;min-width:143px;padding:8px 14px;border-radius:9px;background:#ff0057;color:#fff;font-size:12px;white-space:nowrap;margin-left:3px}
+.ph-nav{height:43px;min-height:43px;display:flex;align-items:center;justify-content:space-between;gap:6px;padding:0 3.8%;background:linear-gradient(180deg,#fafcff,#f4f8fc);border-top:1px solid #eef3f8;border-bottom:1px solid #e7edf4;overflow-x:auto;scrollbar-width:none}
+.ph-nav::-webkit-scrollbar{display:none}
+.ph-nav>button,.ph-nav>a{padding:8px 11px;line-height:1.2;font-size:12px;border-radius:6px;white-space:nowrap;color:#23334c;font-weight:750;background:transparent;text-decoration:none}
+.ph-nav>button:first-child{background:#097cdd;color:#fff;box-shadow:0 2px 5px #0879e32e}
+.ph-nav>button:hover,.ph-nav>a:hover{background:#e7f2ff;color:#006cc4}
+.ph-hero{display:grid;grid-template-columns:34% 66%;height:336px;min-height:336px;background:linear-gradient(110deg,#eaf9ff 0%,#f7fcff 40%,#d7efff 68%,#cce6ff 100%);position:relative;overflow:hidden}
+.ph-copy{padding:18px 0 18px 8.6%;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;z-index:3;position:relative;min-width:0;color:#10223e}
+.ph-copy h1{font-size:clamp(30px,2.4vw,41px);line-height:1.03;letter-spacing:-.8px;font-weight:850;white-space:nowrap;max-width:none;margin:0}
+.ph-copy h1 span{font-size:clamp(41px,3.8vw,62px);letter-spacing:-2.4px;line-height:1.05;white-space:nowrap;background:linear-gradient(90deg,#0078ff 0%,#2c51cc 43%,#df1688 78%,#ff055e 100%);-webkit-background-clip:text;background-clip:text;color:transparent;display:block}
+.ph-copy h2{font-size:clamp(17px,1.42vw,23px);line-height:1.25;margin:8px 0 0;font-weight:800;color:#172945;white-space:nowrap;max-width:none}
+.ph-copy p{font-size:13px;line-height:1.55;max-width:530px;margin:8px 0 0;color:#596d83}
+.ph-copy .ph-order{background:#087df3;min-width:181px;height:43px;display:flex;align-items:center;justify-content:center;box-shadow:0 3px 10px #247ded29;border-radius:8px;padding:0 20px;margin:13px 0 18px;font-weight:750;color:#fff;font-size:15px}
+.ph-perks{display:flex;align-items:center;gap:22px;max-width:none;flex-wrap:nowrap}
+.ph-perks>span{white-space:nowrap;display:grid;grid-template-columns:34px auto;align-items:center;column-gap:7px;row-gap:0;font-size:20px;color:#0a84ef}
+.ph-perks b{font-size:12px;line-height:1.2;color:#1d2c46}
+.ph-perks small{display:block;grid-column:2;font-size:10px;color:#65758b;line-height:1.2}
+.ph-art{height:336px;min-height:336px;border-radius:0;position:relative;overflow:hidden;grid-template-columns:34% 66%;background:linear-gradient(120deg,#daedff,#452d9e,#f90085)}
+.ph-art .ph-reference-art{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;display:block;z-index:6;border:0;border-radius:0}
+.ph-art.has-reference-art>.ph-person,.ph-art.has-reference-art>.ph-collage{visibility:hidden}
+.ph-art .ph-person{object-position:center}
+.ph-collage{height:336px;min-height:336px}
+.ph-categories{height:116px;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:12px;padding:13px 2.1%;background:#fff;overflow:visible}
+.ph-category{height:88px;min-height:88px;border:1px solid #edf1f6;border-radius:10px;background:#fff;box-shadow:0 5px 13px #1529480d;display:flex;align-items:center;gap:9px;position:relative;padding:6px 9px 8px;text-align:left}
+.ph-category img,.ph-category .ph-led{width:44%;max-width:88px;height:76px;object-fit:contain;flex-shrink:0;border:0;border-radius:6px}
+.ph-category strong{font-size:12px;font-weight:750;line-height:1.24;color:#15243c}
+.ph-category .ph-arrow{font-size:18px;color:#0679db;right:10px;bottom:9px}
+.ph-category:hover{transform:translateY(-2px);box-shadow:0 6px 18px #0075de21}
+.ph-trust{height:82px;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:0;align-items:center;padding:10px 3%;background:linear-gradient(180deg,#f2f9ff,#f7fbff);border-top:1px solid #e3edf7}
+.ph-trust>div{display:flex;align-items:center;justify-content:center;gap:13px;border-right:1px solid #dbe8f2;font-size:12px;min-width:0}
+.ph-trust>div:last-child{border-right:0}
+.ph-trust .ph-trust-icon{display:flex;align-items:center;justify-content:center;color:#0c82e5;flex-shrink:0}
+.ph-trust-icon svg{width:34px;height:34px;stroke:currentColor;stroke-width:1.8;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.ph-trust b{font-size:12px;font-weight:750;line-height:1.15;color:#1b2b46}
+.ph-trust small{display:block;font-size:11px;color:#61758d;line-height:1.5}
+@media(min-width:1700px){
+ .ph-hero{height:360px;min-height:360px}
+ .ph-art{height:360px;min-height:360px}.ph-collage{height:360px;min-height:360px}
+ .ph-copy{padding-left:8.5%}
+}
+@media(max-width:1290px) and (min-width:901px){
+ .ph-header>div{gap:20px;padding:7px 3%}.ph-header a[aria-label="Printhubbs Home"]{max-width:210px;min-width:155px}
+ .ph-header nav[aria-label="Customer quick actions"]{gap:14px}
+ .ph-copy{padding-left:6%}.ph-copy h1{font-size:30px}.ph-copy h1 span{font-size:46px}.ph-copy h2{font-size:16px}.ph-copy p{font-size:12px}
+ .ph-perks{gap:12px}.ph-perks b{font-size:10px}.ph-perks small{font-size:9px}
+ .ph-category{padding:5px}.ph-category strong{font-size:11px}
+}
+@media(max-width:900px){
+ .ph-top{justify-content:flex-start;gap:20px;overflow-x:auto;padding:0 14px}
+ .ph-header>div{height:auto;min-height:100px;padding:10px 14px;flex-wrap:wrap;gap:10px}
+ .ph-header a[aria-label="Printhubbs Home"]{width:180px;max-width:50%;min-width:0}
+ .ph-header>div>div:has(#global-search-input){display:block!important;order:3;flex-basis:100%;max-width:none!important}
+ .ph-header nav[aria-label="Customer quick actions"]{gap:12px}
+ .ph-header nav[aria-label="Customer quick actions"] .ph-quote{height:36px;min-width:auto;padding:6px 9px}
+ .ph-nav{padding:0 12px;justify-content:flex-start;overflow-x:auto;gap:8px}
+ .ph-hero{display:flex;flex-direction:column;height:auto;min-height:0}
+ .ph-copy{padding:24px 20px 20px;display:block}
+ .ph-copy h1{font-size:31px;white-space:normal}
+ .ph-copy h1 span{font-size:clamp(38px,7vw,52px);white-space:normal;letter-spacing:-1.3px}
+ .ph-copy h2{font-size:17px;white-space:normal;margin-top:9px}
+ .ph-copy p{font-size:12px;max-width:650px}
+ .ph-copy .ph-order{margin:15px 0 17px;height:40px}
+ .ph-perks{display:flex;flex-wrap:wrap;gap:12px}
+ .ph-perks>span{grid-template-columns:26px auto;font-size:17px;column-gap:4px}
+ .ph-perks b{font-size:10px}.ph-perks small{font-size:9px}
+ .ph-art{width:100%;height:auto;aspect-ratio:1060/335;min-height:0;display:block}
+ .ph-art .ph-reference-art{object-fit:cover}
+ .ph-art .ph-person,.ph-art .ph-collage{height:100%;min-height:0}
+ .ph-categories{height:auto;grid-template-columns:repeat(7,160px);gap:10px;overflow-x:auto;padding:12px 14px}
+ .ph-category{height:90px;min-height:90px}
+ .ph-trust{height:auto;grid-template-columns:repeat(2,minmax(0,1fr));padding:14px;gap:12px}
+ .ph-trust>div{justify-content:flex-start;border:0}
+ .ph-trust .ph-trust-icon svg{height:28px;width:28px}
+}
+@media(max-width:480px){
+ .ph-header>div{padding:9px 12px}
+ .ph-header a[aria-label="Printhubbs Home"]{width:155px}
+ .ph-header nav[aria-label="Customer quick actions"]>a:nth-of-type(3){display:none!important}
+ .ph-header nav[aria-label="Customer quick actions"]{gap:12px}
+ .ph-copy{padding:21px 18px 18px}
+ .ph-copy h1{font-size:29px}
+ .ph-copy h1 span{font-size:39px}
+ .ph-copy h2{font-size:15px}
+ .ph-art{aspect-ratio:2.6/1}
+ .ph-art .ph-reference-art{object-fit:cover}
+ .ph-trust>div{gap:8px}
+ .ph-trust small{font-size:10px}
+}
+.ph-perks>span{display:grid;grid-template-columns:36px auto;grid-template-rows:auto auto;align-items:center;gap:0 8px;white-space:nowrap}
+.ph-perks .ph-perk-icon{font-style:normal;grid-column:1;grid-row:1/span 2;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;color:#fff;font-size:19px;line-height:1}
+.ph-perks .ph-perk-quality{background:#0879fa}
+.ph-perks .ph-perk-delivery{background:#ff0a60;font-size:18px}
+.ph-perks .ph-perk-price{background:#ff9900;font-size:26px}
+.ph-perks b{grid-column:2;grid-row:1}
+.ph-perks small{grid-column:2;grid-row:2}
+@media(max-width:900px){.ph-perks .ph-perk-icon{width:27px;height:27px;font-size:15px}.ph-perks>span{grid-template-columns:27px auto;gap:0 5px}}
+@media(max-width:480px){.ph-perks{gap:9px}.ph-perks b{font-size:9px}.ph-perks small{font-size:8px}}

@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "check": "tsc --noEmit",
-    "build": "esbuild src/worker.ts --bundle --platform=browser --format=esm --target=es2022 --conditions=workerd,worker,browser --external:cloudflare:* --outfile=dist/worker.mjs",
+    "build": "esbuild src/worker.ts --bundle --platform=browser --format=esm --target=es2022 --conditions=workerd,worker,browser --external:cloudflare:* --external:node:* --outfile=dist/worker.mjs",
     "test": "node --test test/*.test.mjs"
   },
   "dependencies": {

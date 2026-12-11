@@ -22,3 +22,11 @@ test("origin allowlist excludes third-party origins", () => {
   assert.match(worker, /if \(origin && !TRUSTED_ORIGINS\.includes\(origin\)\)/);
   assert.doesNotMatch(worker, /Access-Control-Allow-Origin.*\*/);
 });
+
+test("signup requires verified email delivery configuration before cutover", () => {
+  assert.match(worker, /requireEmailVerification: true/);
+  assert.match(worker, /sendVerificationEmail:/);
+  assert.match(worker, /sendResetPassword:/);
+  assert.match(worker, /emailAction && \(!env\.RESEND_API_KEY \|\| !env\.AUTH_FROM_EMAIL\)/);
+  assert.match(worker, /context\.waitUntil/);
+});

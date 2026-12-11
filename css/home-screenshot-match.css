@@ -112,3 +112,18 @@ body{font-family:Inter,Arial,sans-serif}
 .ph-perks small{grid-column:2;grid-row:2}
 @media(max-width:900px){.ph-perks .ph-perk-icon{width:27px;height:27px;font-size:15px}.ph-perks>span{grid-template-columns:27px auto;gap:0 5px}}
 @media(max-width:480px){.ph-perks{gap:9px}.ph-perks b{font-size:9px}.ph-perks small{font-size:8px}}
+
+
+/* Premium 2.1 hero artwork: native 2172px source, no screenshot scaling. */
+.ph-copy{isolation:isolate}
+.ph-copy h1 span{font-size:clamp(39px,3.35vw,55px);letter-spacing:-1.8px}
+.ph-art.has-reference-art{background:#dcefff}
+.ph-art.has-reference-art .ph-reference-art{object-fit:cover;object-position:50% 50%;image-rendering:auto}
+.ph-art.has-reference-art::before{content:"";position:absolute;z-index:7;pointer-events:none;left:-1px;top:0;bottom:0;width:48px;background:linear-gradient(90deg,#eef9ff 0%,rgba(238,249,255,0) 100%)}
+@media (max-width:900px){
+ .ph-art.has-reference-art::before{display:none}
+ .ph-art.has-reference-art .ph-reference-art{object-fit:cover;object-position:48% 50%}
+}
+@media (max-width:480px){
+ .ph-art.has-reference-art .ph-reference-art{object-position:46% 50%}
+}
